@@ -1,0 +1,93 @@
+import { expect, test, type Page } from '@playwright/test';
+
+const dialog = (page: Page) => page.getByRole('dialog');
+
+async function start(page: Page, question: string) {
+  await page.getByRole('textbox', { name: /Вопрос для совета/ }).fill(question);
+  await page.getByRole('button', { name: 'Начать обсуждение' }).click();
+  return dialog(page);
+}
+
+async function approveAndConvene(page: Page, omitFile = false) {
+  await page.getByRole('button', { name: 'Утвердить бриф' }).click();
+  if (omitFile) await dialog(page).getByRole('checkbox', { name: /Включить schedule\.txt/ }).uncheck();
+  await dialog(page).getByRole('button', { name: 'Подтвердить бриф' }).click();
+  await page.getByRole('button', { name: 'Созвать совет' }).click();
+  if (omitFile) await expect(dialog(page).getByText('Материалы не выбраны.')).toBeVisible();
+  await dialog(page).getByRole('button', { name: 'Подтвердить состав' }).click();
+}
+
+test('document consent, clarification, runoff and session history', async ({ page, isMobile }) => {
+  const title = `Менять ли график команды (${isMobile ? 'телефон' : 'ПК'})?`;
+  const question = `${title} demo clarify demo runoff`;
+  await page.goto('/');
+  await page.getByLabel('Прикрепить файл').setInputFiles({ name: 'schedule.txt', mimeType: 'text/plain', buffer: Buffer.from('Встречи дважды в неделю.') });
+  await page.getByRole('checkbox', { name: /Включить/ }).first().check();
+  if (isMobile) await page.keyboard.press('Escape');
+  const consent = await start(page, question);
+  await expect(consent.getByText(/schedule\.txt/)).toBeVisible();
+  await consent.getByRole('button', { name: 'Подтвердить запуск' }).click();
+  await approveAndConvene(page, true);
+  await page.getByRole('textbox', { name: 'Ответы совету' }).fill('На пробный период есть две недели.');
+  await page.getByRole('button', { name: 'Отправить уточнение' }).click();
+  await dialog(page).getByRole('button', { name: 'Подтвердить отправку' }).click();
+  await expect(page.getByText('РЕШЕНИЕ СОВЕТА', { exact: true })).toBeVisible();
+  await expect(page.getByText(/Раунд 2/i).first()).toBeVisible();
+
+  if (isMobile) await page.getByRole('button', { name: 'Сессии', exact: true }).click();
+  await page.getByRole('button', { name: 'Новая сессия', exact: true }).first().click();
+  await expect(page.getByRole('textbox', { name: /Вопрос для совета/ })).toBeVisible();
+  if (isMobile) await page.getByRole('button', { name: 'Сессии', exact: true }).click();
+  const session = page.getByRole('navigation', { name: 'История сессий' }).getByRole('button', { name: title });
+  await session.click();
+  await expect(page.getByText('РЕШЕНИЕ СОВЕТА', { exact: true })).toBeVisible();
+  const width = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  expect(width).toBeLessThanOrEqual(1);
+  await page.getByRole('button', { name: 'Удалить сессию' }).click();
+  await dialog(page).getByRole('button', { name: 'Подтвердить удаление' }).click();
+  if (isMobile) await page.getByRole('button', { name: 'Сессии', exact: true }).click();
+  await expect(session).toHaveCount(0);
+});
+
+test('shows absence of majority instead of choosing a winner', async ({ page }) => {
+  await page.goto('/');
+  const consent = await start(page, 'Оставить ли текущий порядок? demo split');
+  await consent.getByRole('button', { name: 'Подтвердить запуск' }).click();
+  await approveAndConvene(page);
+  await expect(page.getByRole('heading', { name: 'Большинство не достигнуто' })).toBeVisible();
+  await expect(page.getByText('РЕШЕНИЕ СОВЕТА', { exact: true })).toHaveCount(0);
+});
+
+test('SSE resumes after the last saved event', async ({ page, baseURL, request }) => {
+  const created = await request.post('/api', { headers: { Origin: baseURL! }, data: { action: 'create' } });
+  expect(created.status()).toBe(201);
+  const { id } = await created.json();
+  for (const title of ['One', 'Two']) {
+    const response = await request.post('/api', { headers: { Origin: baseURL! }, data: { action: 'rename', conversationId: id, title } });
+    expect(response.ok()).toBeTruthy();
+  }
+  await page.goto('/');
+  const events = await page.evaluate(async (id) => {
+    const url = `/api/events?conversation=${id}`;
+    const signal = AbortSignal.timeout(6000);
+    async function take(cursor: string, expected: number) {
+      const response = await fetch(url, { headers: { 'Last-Event-ID': cursor }, signal });
+      const reader = response.body!.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      try {
+        while (!signal.aborted) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const matches = [...buffer.matchAll(/id: (\d+)\nevent: change\ndata: \{"kind":"renamed"\}\n\n/g)];
+          if (matches.length >= expected) return matches.map(match => match[1]);
+        }
+      } finally { await reader.cancel(); }
+      throw new Error('No saved event');
+    }
+    const original = await take('0', 2);
+    return { original, replayed: await take(original[0], 1) };
+  }, id);
+  expect(events.replayed).toEqual(events.original.slice(1));
+});

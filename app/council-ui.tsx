@@ -1,0 +1,154 @@
+'use client';
+
+import { useState } from 'react';
+import { ArrowRight, Check, CircleHelp, ClipboardList, LoaderCircle, RotateCcw, Square, UsersRound, Vote } from 'lucide-react';
+import type { Brief, Model, Run, Stage } from '../lib/contracts';
+
+export const stageName: Record<Stage, string> = {
+  secretarial: 'Подготовка брифа', review: 'Проверка брифа', forming: 'Подбор состава', roster: 'Утверждение состава',
+  opinion: 'Мнения участников', debate: 'Дискуссия', clarification: 'Уточнение совета', ballot: 'Голосование',
+  summary: 'Подготовка решения', complete: 'Решение готово', paused: 'Приостановлено', cancelled: 'Отменено',
+};
+
+const phases = [
+  { title: 'Бриф', stages: ['secretarial', 'review'] },
+  { title: 'Состав', stages: ['forming', 'roster'] },
+  { title: 'Дискуссия', stages: ['opinion', 'debate', 'clarification'] },
+  { title: 'Голосование', stages: ['ballot'] },
+  { title: 'Решение', stages: ['summary', 'complete'] },
+];
+
+export function StageTrack({ run }: { run?: Run }) {
+  const current = phases.findIndex(({ stages }) => stages.includes(run?.resumeStage ?? run?.stage ?? ''));
+  return <ol className="track" aria-label="Этапы обсуждения">{phases.map(({ title }, index) => {
+    const done = index < current || run?.stage === 'complete';
+    return <li key={title} className={done ? 'done' : index === current ? 'current' : ''} aria-current={index === current ? 'step' : undefined}>
+      <span className="track-number">{done ? <Check size={12} aria-label="Завершён" /> : String(index + 1).padStart(2, '0')}</span><span>{title}</span>
+    </li>;
+  })}</ol>;
+}
+
+export const modelKey = (model: Model) => `${model.provider}:${model.model}`;
+const providerNames = { openai: 'OpenAI', anthropic: 'Anthropic', demo: 'Демо' };
+export const modelName = (model: Model) => `${providerNames[model.provider]} / ${model.model}`;
+
+export function ModelSelect({ label, model, models, onChange, disabled }: {
+  label: string; model?: Model; models: Model[]; onChange: (model: Model) => void; disabled?: boolean;
+}) {
+  const options = model && !models.some((item) => modelKey(item) === modelKey(model)) ? [model, ...models] : models;
+  return <label className="field"><span>{label}</span><select value={model ? modelKey(model) : ''} disabled={disabled || !models.length} onChange={(event) => {
+    const selected = models.find((item) => modelKey(item) === event.target.value);
+    if (selected) onChange(selected);
+  }}>{!model && <option value="">{models.length ? 'Выберите модель' : 'Нет доступных моделей'}</option>}
+    {options.map((item) => <option key={modelKey(item)} value={modelKey(item)} disabled={!models.some((entry) => modelKey(entry) === modelKey(item))}>{modelName(item)}</option>)}
+  </select></label>;
+}
+
+export type Consent = {
+  title: string; description: string; confirm: string; action: string; data?: Record<string, unknown>;
+};
+
+const briefFields = [
+  ['goals', 'Цели'], ['options', 'Варианты'], ['pros', 'Преимущества'], ['cons', 'Недостатки'], ['concerns', 'Риски и опасения'],
+  ['facts', 'Известные факты'], ['gaps', 'Пробелы в данных'], ['questions', 'Вопросы секретаря'],
+] as const;
+const stanceName = { neutral: 'Нейтральная позиция', support: 'В поддержку', challenge: 'Критическая позиция' };
+const working = new Set<Stage>(['secretarial', 'forming', 'opinion', 'debate', 'ballot', 'summary']);
+
+function BriefReview({ brief, busy, canClarify, request }: { brief: Brief; busy: boolean; canClarify: boolean; request: (consent: Consent) => void }) {
+  const [question, setQuestion] = useState(brief.question);
+  const [urgent, setUrgent] = useState(brief.urgent);
+  const [fields, setFields] = useState(() => Object.fromEntries(briefFields.map(([key]) => [key, brief[key].join('\n')])));
+  const [answers, setAnswers] = useState('');
+  const editedBrief = () => {
+    const edited = { ...brief, question: question.trim(), urgent };
+    for (const [key] of briefFields) edited[key] = fields[key].split('\n').map((item) => item.trim()).filter(Boolean);
+    return edited;
+  };
+  const limitsExceeded = briefFields.some(([key]) => {
+    const lines = fields[key].split('\n').map((item) => item.trim()).filter(Boolean);
+    return lines.length > (key === 'questions' ? 3 : 12) || lines.some((item) => item.length > 2500);
+  });
+  return <section className="sheet" aria-labelledby="brief-heading">
+    <div className="sheet-title"><ClipboardList size={19} /><div><p className="eyebrow">01 / СЕКРЕТАРИАТ</p><h2 id="brief-heading">Бриф к обсуждению</h2></div></div>
+    <p className="hint">Проверьте формулировки. Каждый новый пункт списка пишите с отдельной строки.</p>
+    {canClarify && brief.questions.length > 0 && <div className="clarification">
+      <h3>Секретарь просит уточнить</h3><ul>{brief.questions.map((item, i) => <li key={i}>{item}</li>)}</ul>
+      <label className="field"><span>Ответы секретарю</span><textarea value={answers} maxLength={2500} onChange={(event) => setAnswers(event.target.value)} rows={3} /></label>
+      <button className="button outline" disabled={busy || !answers.trim()} onClick={() => request({ title: 'Отправить ответы секретарю?', description: 'Ответы и контекст обсуждения будут переданы модели секретаря. Секретарь подготовит обновлённый бриф.', confirm: 'Подтвердить отправку', action: 'secretary-clarify', data: { answers: answers.trim() } })}>Отправить секретарю <ArrowRight size={15} /></button>
+    </div>}
+    <label className="field"><span>Вопрос в брифе</span><textarea value={question} rows={2} maxLength={8000} onChange={(event) => setQuestion(event.target.value)} /></label>
+    <div className="brief-grid">{briefFields.map(([key, label]) => <label className="field" key={key}><span>{label}</span><textarea rows={3} value={fields[key]} onChange={(event) => setFields({ ...fields, [key]: event.target.value })} /></label>)}</div>
+    {limitsExceeded && <p className="warning" role="status">Допустимо до 12 пунктов на список (до 3 вопросов) и 2 500 символов на пункт.</p>}
+    <div className="sheet-actions"><label className="check-line"><input type="checkbox" checked={urgent} onChange={(event) => setUrgent(event.target.checked)} /> Срочный вопрос</label>
+      <button className="button primary" disabled={busy || !question.trim() || limitsExceeded} onClick={() => request({ title: 'Утвердить бриф?', description: 'Утверждённый бриф и включённые материалы будут переданы модели арбитра для подбора состава. Вы сможете проверить участников до начала дискуссии.', confirm: 'Подтвердить бриф', action: 'approve-brief', data: { brief: editedBrief() } })}>Утвердить бриф <ArrowRight size={16} /></button></div>
+  </section>;
+}
+
+function Roster({ run, models, busy, request }: { run: Run; models: Model[]; busy: boolean; request: (consent: Consent) => void }) {
+  const [changes, setChanges] = useState<Record<string, Model>>({});
+  const editable = run.stage === 'roster';
+  const assignments = Object.fromEntries(run.personas.map((persona) => [persona.id, changes[persona.id] ?? persona.model]));
+  return <section className="sheet" aria-labelledby="roster-heading">
+    <div className="sheet-title"><UsersRound size={19} /><div><p className="eyebrow">02 / СОСТАВ</p><h2 id="roster-heading">Делегаты совета</h2></div></div>
+    {editable && <p className="hint">Проверьте состав и при необходимости назначьте каждому делегату другую модель.</p>}
+    <ul className="roster-list">{run.personas.map((persona, index) => <li key={persona.id}>
+      <span className={`avatar ${persona.stance}`} aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
+      <div><h3>{persona.name}</h3><p>{persona.role}</p><small>{stanceName[persona.stance]}</small></div>
+      {editable ? <ModelSelect label={`Модель: ${persona.name}`} models={models} model={assignments[persona.id]} disabled={busy} onChange={(model) => setChanges({ ...changes, [persona.id]: model })} /> : <span className="model-stamp">{modelName(persona.model)}</span>}
+    </li>)}</ul>
+    {editable && <div className="sheet-actions end"><button className="button primary" disabled={busy || !run.personas.length || Object.values(assignments).some((model) => !models.some((item) => modelKey(item) === modelKey(model)))} onClick={() => request({ title: 'Созвать совет?', description: 'Утверждённый бриф и выбранные материалы будут доступны назначенным моделям. Делегаты начнут обсуждение.', confirm: 'Подтвердить состав', action: 'start-council', data: { assignments } })}>Созвать совет <ArrowRight size={16} /></button></div>}
+  </section>;
+}
+
+function CouncilClarification({ run, busy, request }: { run: Run; busy: boolean; request: (consent: Consent) => void }) {
+  const [answers, setAnswers] = useState('');
+  return <section className="sheet" aria-labelledby="clarify-heading">
+    <div className="sheet-title"><CircleHelp size={19} /><div><p className="eyebrow">03 / ДИСКУССИЯ</p><h2 id="clarify-heading">Совет просит уточнить</h2></div></div>
+    <ul className="questions">{run.clarifications.map((question, index) => <li key={index}>{question}</li>)}</ul>
+    <label className="field"><span>Ответы совету</span><textarea value={answers} maxLength={2500} onChange={(event) => setAnswers(event.target.value)} rows={4} /></label>
+    <div className="sheet-actions"><button className="button outline" disabled={busy} onClick={() => request({ title: 'Пропустить уточнение?', description: 'Вопросы останутся в протоколе как открытые. Совет продолжит работу и перейдёт к голосованию на основе текущего брифа.', confirm: 'Подтвердить пропуск', action: 'clarify', data: { answers: '' } })}>Пропустить уточнение</button>
+      <button className="button primary" disabled={busy || !answers.trim()} onClick={() => request({ title: 'Отправить уточнение?', description: 'Ваши ответы будут переданы моделям и войдут в обновлённую версию брифа.', confirm: 'Подтвердить отправку', action: 'clarify', data: { answers: answers.trim() } })}>Отправить уточнение <ArrowRight size={16} /></button></div>
+  </section>;
+}
+
+function Ledger({ run }: { run: Run }) {
+  const candidateName = (id: string) => run.candidates.find((item) => item.id === id)?.title ?? id;
+  const personaName = (id: string) => run.personas.find((item) => item.id === id)?.name ?? id;
+  const winner = run.result?.winnerId;
+  return <section className="sheet ledger" aria-labelledby="ledger-heading">
+    <div className="sheet-title"><Vote size={19} /><div><p className="eyebrow">04–05 / ПРОТОКОЛ</p><h2 id="ledger-heading">Голосование и решение</h2></div></div>
+    {run.result && <div className="result"><p className="eyebrow">{winner ? 'РЕШЕНИЕ СОВЕТА' : 'БЕЗ ПОБЕДИТЕЛЯ'}</p><h3>{winner ? candidateName(winner) : 'Большинство не достигнуто'}</h3><p className="hint">Порог принятия: {run.result.threshold}</p>{run.result.summary && <p className="prose">{run.result.summary}</p>}</div>}
+    {run.unresolved.length > 0 && <div><h3>Открытые вопросы</h3><ul className="questions">{run.unresolved.map((item, index) => <li key={index}>{item}</li>)}</ul></div>}
+    {run.candidates.length > 0 && <ul className="candidate-list">{run.candidates.map((candidate, index) => <li key={candidate.id}><span className="eyebrow">{String(index + 1).padStart(2, '0')}</span><div><h3>{candidate.title}</h3><p className="prose">{candidate.description}</p></div></li>)}</ul>}
+    {run.rounds.map((round) => <details className="fold" key={round.number} open><summary>Раунд {round.number} <span>{round.votes.length} голосов</span></summary><div className="round-body">
+      <dl className="totals">{round.candidateIds.map((id) => <div key={id}><dt>{candidateName(id)}</dt><dd>{round.totals[id] ?? 0}</dd></div>)}</dl>
+      <ul className="vote-list">{round.votes.map((vote) => <li key={vote.personaId}><strong>{personaName(vote.personaId)}</strong><span>{vote.choice ? candidateName(vote.choice) : 'Воздержался'}</span>{vote.reason && <p className="prose">{vote.reason}</p>}</li>)}</ul>
+    </div></details>)}
+  </section>;
+}
+
+export function RunView({ run, models, busy, request: onRequest }: { run: Run; models: Model[]; busy: boolean; request: (consent: Consent) => void }) {
+  const stage = run.stage;
+  const request = (consent: Consent) => onRequest({ ...consent, data: { ...consent.data, runId: run.id } });
+  return <div className="run-view">
+    <section className="run-heading" aria-labelledby="run-question">
+      <p className="eyebrow"><span className="index-dot" /> ПОВЕСТКА СОВЕТА</p><h1 id="run-question">{run.question}</h1>
+      <div className="run-meta"><span className="status-label" role="status">{working.has(stage) ? <LoaderCircle className="spin" size={15} /> : stage === 'complete' ? <Check size={15} /> : <span className="status-dot" />}{stageName[stage]}</span><span>Версия {run.version}</span><span>Участников: {run.count}</span></div>
+    </section>
+    {run.error && <p className="error" role="alert">{run.error}</p>}
+    {stage === 'review' && run.brief && <BriefReview key={`${run.id}:${run.version}`} brief={run.brief} canClarify={!run.messages.some((message) => message.stage === 'review' && message.author === 'user')} busy={busy} request={request} />}
+    {stage === 'clarification' && <CouncilClarification key={`${run.id}:${run.version}`} run={run} busy={busy} request={request} />}
+    {run.personas.length > 0 && <Roster key={`${run.id}:${stage === 'roster'}`} run={run} models={models} busy={busy} request={request} />}
+    {(run.result || run.candidates.length > 0 || run.rounds.length > 0 || run.unresolved.length > 0) && <Ledger run={run} />}
+    {run.brief && stage !== 'review' && <details className="fold"><summary>Бриф обсуждения <span>Версия {run.version}</span></summary><div className="round-body"><p className="prose">{run.brief.question}</p>{run.brief.urgent && <p className="status-label">Срочный вопрос</p>}{briefFields.map(([key, label]) => run.brief![key].length > 0 && <div key={key}><h3>{label}</h3><ul className="questions">{run.brief![key].map((item, index) => <li key={index}>{item}</li>)}</ul></div>)}</div></details>}
+    {run.messages.length > 0 && <section className="sheet journal" aria-labelledby="journal-heading">
+      <div className="sheet-title"><ClipboardList size={19} /><div><p className="eyebrow">АРХИВ ЗАСЕДАНИЯ</p><h2 id="journal-heading">Ход обсуждения</h2></div></div>
+      <ol>{run.messages.map((message) => <li key={message.id}><div className="message-meta"><strong>{message.author === 'user' ? 'Вы' : message.author === 'Secretary' ? 'Секретарь' : message.author === 'Arbiter' ? 'Арбитр' : message.author}</strong><span>{stageName[message.stage]} · Версия {message.version}</span><time dateTime={message.at}>{new Intl.DateTimeFormat('ru-RU', { timeStyle: 'short' }).format(new Date(message.at))}</time></div><p className="prose">{message.text}</p>{message.model && <small>{modelName(message.model)}</small>}</li>)}</ol>
+    </section>}
+    {stage !== 'complete' && stage !== 'cancelled' && <div className="process-controls">
+      {stage === 'paused' && <button className="button outline" disabled={busy} onClick={() => request({ title: 'Повторить этап?', description: 'Система возобновит работу с последнего сохранённого этапа и при необходимости снова обратится к выбранным моделям.', confirm: 'Подтвердить повтор', action: 'retry' })}><RotateCcw size={15} /> Повторить этап</button>}
+      <button className="button ghost" disabled={busy} onClick={() => request({ title: 'Отменить процесс?', description: 'Новые этапы не запустятся. Уже сохранённые материалы и протокол останутся в сессии.', confirm: 'Подтвердить отмену', action: 'cancel' })}><Square size={14} /> Отменить процесс</button>
+    </div>}
+  </div>;
+}
