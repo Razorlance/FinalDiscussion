@@ -4,8 +4,8 @@ import { useEffect, useRef, useState } from 'react';
 import type { ChangeEvent, FormEvent, KeyboardEvent, ReactNode } from 'react';
 import { ArrowDownRight, ArrowRight, ArrowUpRight, FileText, Layers, LoaderCircle, Menu, MessageSquare, Paperclip, Pencil, Plus, Settings2, ShieldCheck, Trash2, X } from 'lucide-react';
 import type { Attachment, Brief, Model, Run } from '../lib/contracts';
-import { ModelSelect, RunView, StageTrack, modelKey, modelName, stageName } from './council-ui';
-import type { Consent } from './council-ui';
+import { ModelSelect, RunView, StageTrack, modelKey, modelName, stageName, stanceName } from './council-ui';
+import type { Consent, DelegateEdit } from './council-ui';
 import { ProviderSettings } from './provider-settings';
 
 type Session = { id: string; title: string; updatedAt: string };
@@ -229,11 +229,12 @@ export default function Home() {
     if (!run) return;
     const brief = (consent.data?.brief as Brief | undefined) ?? run.brief;
     const assignments = consent.data?.assignments as Record<string, Model> | undefined;
+    const edits = consent.data?.edits as Record<string, DelegateEdit> | undefined;
     let preview: ReactNode;
     if (consent.action === 'approve-brief' || consent.action === 'start-council') {
       preview = <div className="consent-preview">
         <p><strong>Модель арбитра:</strong> {modelName(run.settings.arbiter)}</p>
-        {assignments && <ul>{run.personas.map((persona) => <li key={persona.id}>{persona.name}: {modelName(assignments[persona.id])}</li>)}</ul>}
+        {assignments && <ul>{run.personas.map((persona) => <li key={persona.id}>{persona.name}, {edits?.[persona.id]?.role ?? persona.role}: {modelName(assignments[persona.id])}{edits?.[persona.id] && <p>{stanceName[edits[persona.id].stance]}: {edits[persona.id].position}</p>}</li>)}</ul>}
         {brief && <details className="fold"><summary>Бриф к отправке</summary><div className="round-body"><p className="prose">{brief.question}</p>{brief.urgent && <p>Срочный вопрос</p>}{(Object.keys(briefLabels) as (keyof typeof briefLabels)[]).map((key) => brief[key].length > 0 && <div key={key}><h3>{briefLabels[key]}</h3><ul>{brief[key].map((item, index) => <li key={index}>{item}</li>)}</ul></div>)}</div></details>}
         {consent.action === 'start-council' && (run.materials.length > 0 ? <MaterialPreview materials={run.materials} /> : <p className="hint">Материалы не выбраны.</p>)}
       </div>;
@@ -311,7 +312,6 @@ export default function Home() {
       <nav aria-label="История сессий" className="sessions"><p className="eyebrow sidebar-heading">ИСТОРИЯ СЕССИЙ <span>{String(sessions.length).padStart(2, '0')}</span></p>
         {sessions.length ? <ul>{sessions.map((session) => <li key={session.id}><button className="session-item" aria-current={session.id === activeId ? 'page' : undefined} disabled={busy} onClick={() => { if (session.id !== selection.current) select(session.id); else setNavigationOpen(false); main.current?.focus(); }}><MessageSquare size={16} /><span>{session.title || initialTitle}</span><time dateTime={String(session.updatedAt)}>{displayDate(session.updatedAt)}</time></button></li>)}</ul> : <p className="sidebar-empty">{loadingIndex ? 'Загрузка сессий…' : 'Здесь появятся ваши сессии.'}</p>}
       </nav>
-      <div className="left-footer"><span className="index-dot" /><span>ПРОТОКОЛ ДЕЛИБЕРАЦИИ</span><span className="edition">01</span></div>
     </aside>
 
     <main id="main-content" className="center-panel" tabIndex={-1} ref={main}>
@@ -340,7 +340,6 @@ export default function Home() {
           <section className="hero" aria-labelledby="welcome-heading">
             <div className="hero-copy"><p className="eyebrow"><span className="index-dot" /> КОМНАТА ДЛЯ РЕШЕНИЙ</p><h1 id="welcome-heading">Поставьте вопрос<br className="desktop-break" /> на <em>совет.</em></h1><p>Разберите сложный выбор с несколькими точками зрения. Совет взвесит аргументы, проголосует и объяснит своё решение.</p></div>
             <Diagram />
-            <div className="hero-caption" aria-hidden="true"><span>ФИГ. 01</span><span>ГЕОМЕТРИЯ ДИСКУССИИ</span></div>
           </section>
           <form className="composer" onSubmit={start}>
             <div className="composer-label"><label htmlFor="question"><span className="field-index" aria-hidden="true">01</span> Вопрос для совета</label><ArrowDownRight size={17} aria-hidden="true" /></div>

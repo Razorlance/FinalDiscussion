@@ -16,7 +16,7 @@ export default defineConfig({
   ],
   webServer: {
     command: 'npm run dev -- --port 3319', url,
-    env: { COUNCIL_DEMO: '1', COUNCIL_DATA_DIR: join(tmpdir(), `finaldiscussion-e2e-${process.pid}`), OPENAI_API_KEY: '', ANTHROPIC_API_KEY: '', OPENROUTER_API_KEY: '' },
+    env: { COUNCIL_DEMO: '1', COUNCIL_DATA_DIR: join(tmpdir(), `finaldiscussion-e2e-${process.pid}`), OPENAI_API_KEY: '', ANTHROPIC_API_KEY: '', OPENROUTER_API_KEY: '', DEEPSEEK_API_KEY: '' },
     reuseExistingServer: false,
   },
 });

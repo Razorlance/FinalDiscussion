@@ -20,7 +20,20 @@ export type Brief = z.infer<typeof briefSchema>;
 export type Material = { filename: string; label: string; text: string };
 export type Attachment = { id: string; name: string; size: number; fragments: { label: string; text: string }[]; truncated: boolean };
 export type Message = { id: string; at: string; author: string; stage: Stage; version: number; text: string; model?: Model; recipientId?: string };
-export type Persona = { id: string; name: string; role: string; stance: 'neutral' | 'support' | 'challenge'; model: Model };
+export const personaEditSchema = z.strictObject({
+  role: z.string().trim().min(1).max(240),
+  stance: z.enum(['neutral', 'support', 'challenge']),
+  position: z.string().trim().min(1).max(600),
+});
+type PersonaEdit = z.infer<typeof personaEditSchema>;
+export type Persona = Omit<PersonaEdit, 'position'> & { id: string; name: string; position?: string; model: Model };
+
+export function isBalancedCouncil(personas: readonly Pick<Persona, 'stance'>[]): boolean {
+  const neutral = personas.filter(({ stance }) => stance === 'neutral').length;
+  const support = personas.filter(({ stance }) => stance === 'support').length;
+  const challenge = personas.filter(({ stance }) => stance === 'challenge').length;
+  return neutral === 1 && support > 0 && support === challenge && neutral + support + challenge === personas.length;
+}
 export type Candidate = { id: string; title: string; description: string };
 export type Vote = { personaId: string; choice: string | null; reason: string };
 export type Round = { number: number; candidateIds: string[]; votes: Vote[]; totals: Record<string, number> };

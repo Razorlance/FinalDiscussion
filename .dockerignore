@@ -1,0 +1,12 @@
+.git
+.kilo
+node_modules
+.next
+.env*
+.npmrc
+data
+*.tsbuildinfo
+next-env.d.ts
+playwright-report
+test-results
+.DS_Store

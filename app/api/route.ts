@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { briefSchema, countSchema, discussionLimit, modelSchema, settingsSchema, terminalStages, type Message, type Model, type Run, type Stage } from '../../lib/contracts';
+import { briefSchema, countSchema, discussionLimit, isBalancedCouncil, modelSchema, personaEditSchema, settingsSchema, terminalStages, type Message, type Model, type Run, type Stage } from '../../lib/contracts';
 import { interruptRun, wakeWorker } from '../../lib/council';
 import { extractDocument } from '../../lib/documents';
 import { apiError, checkHost, json, limitedBody, RequestError } from '../../lib/http';
@@ -22,7 +22,8 @@ const actions = z.discriminatedUnion('action', [
     settings: settingsSchema, materials: z.array(z.object({ attachmentId: id, label: z.string().min(1).max(300) })).max(150) }),
   target.extend({ action: z.literal('secretary-clarify'), answers: z.string().trim().min(1).max(2500) }),
   target.extend({ action: z.literal('approve-brief'), brief: briefSchema, omittedMaterials: z.array(z.number().int().min(0)).max(150).optional() }),
-  target.extend({ action: z.literal('start-council'), assignments: z.record(z.string(), modelSchema) }),
+  target.extend({ action: z.literal('start-council'), assignments: z.record(z.string(), modelSchema),
+    edits: z.record(z.string(), personaEditSchema).optional(), acceptImbalance: z.boolean().optional() }),
   target.extend({ action: z.literal('clarify'), answers: z.string().trim().max(2500) }),
   target.extend({ action: z.literal('discuss'), text: z.string().trim().min(1).max(2500), recipientId: z.string().max(64).optional() }),
   target.extend({ action: z.literal('vote-now') }),
@@ -155,11 +156,17 @@ export async function POST(request: Request) {
         }
         case 'start-council': {
           expectStage(run, 'roster');
-          const assigned = Object.keys(input.assignments);
-          if (assigned.some(key => !run.personas.some(persona => persona.id === key))) {
+          const ids = new Set(run.personas.map(({ id }) => id));
+          const assignments = new Map(Object.entries(input.assignments));
+          const edits = new Map(Object.entries(input.edits ?? {}));
+          if ([...assignments.keys(), ...edits.keys()].some(key => !ids.has(key))) {
             throw new RequestError('Неизвестный участник совета.');
           }
-          const personas = run.personas.map(persona => ({ ...persona, model: input.assignments[persona.id] ?? persona.model }));
+          const personas = run.personas.map(persona => ({ ...persona, ...edits.get(persona.id),
+            model: assignments.get(persona.id) ?? persona.model }));
+          if (!isBalancedCouncil(personas) && input.acceptImbalance !== true) {
+            throw new RequestError('Состав несбалансирован. Подтвердите запуск с этим распределением позиций.', 409);
+          }
           validateModels([run.settings.arbiter, ...personas.map(persona => persona.model)]);
           store.updateRun(run.id, { stage: 'opinion', personas });
           break;

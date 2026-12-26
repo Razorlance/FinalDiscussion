@@ -1,8 +1,8 @@
 import { expect, test } from '@playwright/test';
 
 test('provider settings persist without showing the key', async ({ page, isMobile }) => {
-  const provider = isMobile ? 'Anthropic (Claude)' : 'OpenRouter';
-  const model = isMobile ? 'claude-test' : 'openai/gpt-test';
+  const provider = isMobile ? 'DeepSeek' : 'OpenRouter';
+  const model = isMobile ? 'deepseek-flash' : 'openai/gpt-test';
   await page.goto('/');
   if (isMobile) await page.getByRole('button', { name: 'Настройки и материалы', exact: true }).click();
   await page.getByRole('button', { name: 'API-провайдеры' }).click();

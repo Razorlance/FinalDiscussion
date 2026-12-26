@@ -70,6 +70,38 @@ test('shows absence of majority instead of choosing a winner', async ({ page }) 
   await expect(page.getByText('РЕШЕНИЕ СОВЕТА', { exact: true })).toHaveCount(0);
 });
 
+test('requires explicit confirmation for edited, unbalanced delegations', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('textbox', { name: /Вопрос для совета/ }).fill('Как выбрать подход к пилоту?');
+  await page.getByRole('button', { name: 'Начать обсуждение' }).click();
+  await dialog(page).getByRole('button', { name: 'Подтвердить запуск' }).click();
+  await expect(page.getByText(/непосредственную угрозу жизни/)).toBeVisible();
+  await page.getByRole('button', { name: 'Утвердить бриф' }).click();
+  await dialog(page).getByRole('button', { name: 'Подтвердить бриф' }).click();
+  await expect(page.getByText(/2 за исходный вариант · 2 за альтернативу/)).toBeVisible();
+  await page.getByLabel('Должность: Alex').fill('Руководитель пилота');
+  await page.getByLabel('Сторона: Alex').selectOption('support');
+  await page.getByLabel('Позиция: Alex').fill('Поддерживает короткий пилот с проверкой результатов.');
+  await expect(page.getByText(/Возможен перекос/)).toBeVisible();
+  const id = await page.evaluate(async () => {
+    const payload = await (await fetch('/api')).json();
+    const conversationId: string = payload.conversations[0].id;
+    const conversation = await (await fetch(`/api?conversation=${conversationId}`)).json();
+    return { conversationId, runId: conversation.runs.at(-1).id as string };
+  });
+  const rejected = await page.evaluate(async ({ conversationId, runId }) => (await fetch('/api', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'start-council', conversationId, runId, assignments: {},
+      edits: { 'persona-1': { role: 'Руководитель пилота', stance: 'support', position: 'Поддерживает короткий пилот.' } } }),
+  })).status, id);
+  expect(rejected).toBe(409);
+  await page.getByRole('button', { name: 'Созвать совет' }).click();
+  await expect(dialog(page).getByText(/Руководитель пилота/)).toBeVisible();
+  await dialog(page).getByRole('button', { name: 'Подтвердить состав с перекосом' }).click();
+  await expect(page.getByRole('button', { name: 'Начать голосование' })).toBeVisible();
+  await page.locator('summary').filter({ hasText: 'Состав совета' }).click();
+  await expect(page.getByText('Руководитель пилота', { exact: true })).toBeVisible();
+});
+
 test('SSE resumes after the last saved event', async ({ page, baseURL, request }) => {
   const created = await request.post('/api', { headers: { Origin: baseURL! }, data: { action: 'create' } });
   expect(created.status()).toBe(201);

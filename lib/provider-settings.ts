@@ -18,6 +18,7 @@ const env = {
   openai: ['OPENAI_API_KEY', 'OPENAI_MODEL'],
   anthropic: ['ANTHROPIC_API_KEY', 'ANTHROPIC_MODEL'],
   openrouter: ['OPENROUTER_API_KEY', 'OPENROUTER_MODEL'],
+  deepseek: ['DEEPSEEK_API_KEY', 'DEEPSEEK_MODEL'],
 } as const;
 
 function directory() {

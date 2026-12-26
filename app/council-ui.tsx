@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, Check, CircleHelp, ClipboardList, LoaderCircle, MessageSquare, RotateCcw, Send, Square, UsersRound, Vote } from 'lucide-react';
 import type { Brief, Model, Run, Stage } from '../lib/contracts';
-import { discussionLimit } from '../lib/contracts';
+import { discussionLimit, isBalancedCouncil } from '../lib/contracts';
 import { providerNames } from '../lib/providers';
 
 export const stageName: Record<Stage, string> = {
@@ -53,7 +53,8 @@ const briefFields = [
   ['goals', 'Цели'], ['options', 'Варианты'], ['pros', 'Преимущества'], ['cons', 'Недостатки'], ['concerns', 'Риски и опасения'],
   ['facts', 'Известные факты'], ['gaps', 'Пробелы в данных'], ['questions', 'Вопросы секретаря'],
 ] as const;
-const stanceName = { neutral: 'Нейтральная позиция', support: 'В поддержку', challenge: 'Критическая позиция' };
+export const stanceName = { neutral: 'Независимая оценка', support: 'За исходный вариант', challenge: 'За альтернативу / против' };
+export type DelegateEdit = { role: string; stance: Run['personas'][number]['stance']; position: string };
 const working = new Set<Stage>(['secretarial', 'forming', 'opinion', 'debate', 'reply', 'ballot', 'summary']);
 
 function BriefReview({ brief, busy, canClarify, request }: { brief: Brief; busy: boolean; canClarify: boolean; request: (consent: Consent) => void }) {
@@ -81,24 +82,48 @@ function BriefReview({ brief, busy, canClarify, request }: { brief: Brief; busy:
     <label className="field"><span>Вопрос в брифе</span><textarea value={question} rows={2} maxLength={8000} onChange={(event) => setQuestion(event.target.value)} /></label>
     <div className="brief-grid">{briefFields.map(([key, label]) => <label className="field" key={key}><span>{label}</span><textarea rows={3} value={fields[key]} onChange={(event) => setFields({ ...fields, [key]: event.target.value })} /></label>)}</div>
     {limitsExceeded && <p className="warning" role="status">Допустимо до 12 пунктов на список (до 3 вопросов) и 2 500 символов на пункт.</p>}
-    <div className="sheet-actions"><label className="check-line"><input type="checkbox" checked={urgent} onChange={(event) => setUrgent(event.target.checked)} /> Срочный вопрос</label>
+    <div className="sheet-actions"><label className="check-line"><input type="checkbox" aria-describedby="urgent-explanation" checked={urgent} disabled={brief.urgent} onChange={(event) => setUrgent(event.target.checked)} /> Срочный вопрос</label>
       <button className="button primary" disabled={busy || !question.trim() || limitsExceeded} onClick={() => request({ title: 'Утвердить бриф?', description: 'Утверждённый бриф и включённые материалы будут переданы модели арбитра для подбора состава. Вы сможете проверить участников до начала дискуссии.', confirm: 'Подтвердить бриф', action: 'approve-brief', data: { brief: editedBrief() } })}>Утвердить бриф <ArrowRight size={16} /></button></div>
+    <p className={urgent ? 'warning' : 'hint'} id="urgent-explanation">Срочный вопрос означает непосредственную угрозу жизни, здоровью или безопасности, а не просто близкий срок. При угрозе не ждите обсуждения: обратитесь в местные экстренные службы.</p>
   </section>;
 }
 
 function Roster({ run, models, busy, request }: { run: Run; models: Model[]; busy: boolean; request: (consent: Consent) => void }) {
   const [changes, setChanges] = useState<Record<string, Model>>({});
+  const [overrides, setOverrides] = useState<Record<string, DelegateEdit>>({});
   const editable = run.stage === 'roster';
   const assignments = Object.fromEntries(run.personas.map((persona) => [persona.id, changes[persona.id] ?? persona.model]));
-  return <section className="sheet" aria-labelledby="roster-heading">
+  const delegates = run.personas.map(persona => ({ ...persona, ...overrides[persona.id], position: overrides[persona.id]?.position ?? persona.position ?? '' }));
+  const balanced = isBalancedCouncil(delegates);
+  const half = (run.count - 1) / 2;
+  const totals = (Object.keys(stanceName) as DelegateEdit['stance'][]).map(stance => delegates.filter(persona => persona.stance === stance).length);
+  const edit = (id: string, changes: Partial<DelegateEdit>) => {
+    const delegate = delegates.find(persona => persona.id === id);
+    if (!delegate) return;
+    const { role, stance, position } = delegate;
+    setOverrides(previous => ({ ...previous, [id]: { role, stance, position, ...changes } }));
+  };
+  const showRoster = () => request({ title: balanced ? 'Созвать совет?' : 'Созвать совет со смещённым балансом?',
+    description: balanced ? 'Утверждённый бриф и выбранные материалы будут доступны назначенным моделям. Делегаты начнут обсуждение.'
+      : 'Одна сторона может получить преимущество или остаться без независимой оценки. Подтвердите, что хотите запустить обсуждение с таким составом.',
+    confirm: balanced ? 'Подтвердить состав' : 'Подтвердить состав с перекосом', action: 'start-council',
+    data: { assignments, edits: Object.fromEntries(delegates.map(({ id, role, stance, position }) => [id, { role, stance, position }])), acceptImbalance: !balanced } });
+  return <section className={`sheet${editable ? ' editable-roster' : ''}`} aria-labelledby="roster-heading">
     <div className="sheet-title"><UsersRound size={19} /><div><p className="eyebrow">02 / СОСТАВ</p><h2 id="roster-heading">Делегаты совета</h2></div></div>
-    {editable && <p className="hint">Проверьте состав и при необходимости назначьте каждому делегату другую модель.</p>}
-    <ul className="roster-list">{run.personas.map((persona, index) => <li key={persona.id}>
+    {editable && <><p className="hint">Проверьте должности, конкретные позиции и модели. Позиция задаёт, какие аргументы делегат должен проверить, но не определяет его голос.</p>
+      <p className={balanced ? 'hint roster-balance' : 'warning roster-balance'} role="status">{totals[1]} за исходный вариант · {totals[2]} за альтернативу / против · {totals[0]} независимых
+        {!balanced && <strong>Возможен перекос. Для {run.count} участников рекомендуемый баланс: {half} / {half} / 1.</strong>}</p></>}
+    <ul className="roster-list">{delegates.map((persona, index) => <li key={persona.id}>
       <span className={`avatar ${persona.stance}`} aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
-      <div><h3>{persona.name}</h3><p>{persona.role}</p><small>{stanceName[persona.stance]}</small></div>
-      {editable ? <ModelSelect label={`Модель: ${persona.name}`} models={models} model={assignments[persona.id]} disabled={busy} onChange={(model) => setChanges({ ...changes, [persona.id]: model })} /> : <span className="model-stamp">{modelName(persona.model)}</span>}
+      <div><h3>{persona.name}</h3>{!editable && <><p>{persona.role}</p><small>{stanceName[persona.stance]}</small>{persona.position && <p>{persona.position}</p>}</>}</div>
+      {editable ? <div className="delegate-fields">
+        <label className="field"><span>Должность</span><input aria-label={`Должность: ${persona.name}`} maxLength={240} value={persona.role} onChange={event => edit(persona.id, { role: event.target.value })} /></label>
+        <label className="field"><span>Сторона</span><select aria-label={`Сторона: ${persona.name}`} value={persona.stance} onChange={event => edit(persona.id, { stance: event.target.value as DelegateEdit['stance'] })}>{(Object.entries(stanceName)).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+        <label className="field"><span>Позиция по вопросу</span><textarea aria-label={`Позиция: ${persona.name}`} rows={2} maxLength={600} value={persona.position} onChange={event => edit(persona.id, { position: event.target.value })} placeholder="Какой вариант защищает и почему" /></label>
+        <ModelSelect label={`Модель: ${persona.name}`} models={models} model={assignments[persona.id]} disabled={busy} onChange={(model) => setChanges({ ...changes, [persona.id]: model })} />
+      </div> : <span className="model-stamp">{modelName(persona.model)}</span>}
     </li>)}</ul>
-    {editable && <div className="sheet-actions end"><button className="button primary" disabled={busy || !run.personas.length || Object.values(assignments).some((model) => !models.some((item) => modelKey(item) === modelKey(model)))} onClick={() => request({ title: 'Созвать совет?', description: 'Утверждённый бриф и выбранные материалы будут доступны назначенным моделям. Делегаты начнут обсуждение.', confirm: 'Подтвердить состав', action: 'start-council', data: { assignments } })}>Созвать совет <ArrowRight size={16} /></button></div>}
+    {editable && <div className="sheet-actions end"><button className="button primary" disabled={busy || !delegates.length || delegates.some(persona => !persona.role.trim() || !persona.position.trim()) || Object.values(assignments).some((model) => !models.some((item) => modelKey(item) === modelKey(model)))} onClick={showRoster}>Созвать совет <ArrowRight size={16} /></button></div>}
   </section>;
 }
 

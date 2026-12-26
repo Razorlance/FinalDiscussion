@@ -12,7 +12,7 @@ async function request(signal?: AbortSignal, data?: object) {
   return body.providers as ProviderStatus[];
 }
 
-const placeholders = { openai: 'gpt-4.1-mini', anthropic: 'claude-sonnet-4-6', openrouter: 'openai/gpt-4.1-mini' };
+const placeholders = { openai: 'gpt-4.1-mini', anthropic: 'claude-sonnet-4-6', openrouter: 'openai/gpt-4.1-mini', deepseek: 'deepseek-flash' };
 
 function ProviderForm({ status, busy, change }: {
   status: ProviderStatus; busy: boolean; change: (data: object) => Promise<boolean>;

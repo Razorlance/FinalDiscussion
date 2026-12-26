@@ -43,3 +43,33 @@ test('settings hide keys, register models and support OpenRouter without forward
   await post({ action: 'reset', provider: 'openrouter' });
   assert.deepEqual(availableModels().filter(item => item.provider === 'openrouter'), [{ provider: 'openrouter', model: 'openai/fallback' }]);
 });
+
+test('DeepSeek uses its direct API and parses only the public JSON response', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'council-deepseek-'));
+  const { COUNCIL_DATA_DIR, DEEPSEEK_API_KEY, DEEPSEEK_MODEL } = process.env;
+  t.after(() => {
+    for (const [name, value] of Object.entries({ COUNCIL_DATA_DIR, DEEPSEEK_API_KEY, DEEPSEEK_MODEL })) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    rmSync(dir, { recursive: true, force: true });
+  });
+  process.env.COUNCIL_DATA_DIR = dir;
+  process.env.DEEPSEEK_API_KEY = 'deepseek-test-key';
+  process.env.DEEPSEEK_MODEL = 'deepseek-flash,deepseek-v4-pro';
+  const model = { provider: 'deepseek', model: 'deepseek-flash' } as const;
+  assert.deepEqual(availableModels().filter(item => item.provider === 'deepseek'), [model, { ...model, model: 'deepseek-v4-pro' }]);
+
+  const fetchMock = t.mock.method(globalThis, 'fetch', async (url: Parameters<typeof fetch>[0], options?: RequestInit) => {
+    assert.equal(url, 'https://api.deepseek.com/chat/completions');
+    assert.equal(new Headers(options?.headers).get('Authorization'), 'Bearer deepseek-test-key');
+    const body = JSON.parse(String(options?.body));
+    assert.equal(body.model, model.model);
+    assert.deepEqual(body.response_format, { type: 'json_object' });
+    assert.deepEqual(body.thinking, { type: 'disabled' });
+    assert.match(body.messages[0].content, /JSON/);
+    return Response.json({ choices: [{ message: { content: '{"text":"Public reply"}', reasoning_content: 'Not used' } }] });
+  });
+  assert.deepEqual(await callModel(model, 'summary', 'Summarize', {}), { text: 'Public reply' });
+  assert.equal(fetchMock.mock.callCount(), 1);
+});

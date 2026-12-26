@@ -1,8 +1,8 @@
-export const providers = ['openai', 'anthropic', 'openrouter'] as const;
+export const providers = ['openai', 'anthropic', 'openrouter', 'deepseek'] as const;
 export type Provider = typeof providers[number];
 
 export const providerNames = {
-  openai: 'OpenAI (ChatGPT)', anthropic: 'Anthropic (Claude)', openrouter: 'OpenRouter', demo: 'Демо',
+  openai: 'OpenAI (ChatGPT)', anthropic: 'Anthropic (Claude)', openrouter: 'OpenRouter', deepseek: 'DeepSeek', demo: 'Демо',
 };
 
 export type ProviderStatus = {

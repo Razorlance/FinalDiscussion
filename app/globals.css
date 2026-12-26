@@ -44,7 +44,7 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--lime); }
 
 .wordmark { display: flex; gap: 11px; align-items: center; margin: 0 3px 34px; color: var(--lime); }
 .wordmark strong { display: block; color: var(--text); font-size: 19px; line-height: 1.12; letter-spacing: -.035em; }
-.wordmark span, .left-footer, .workspace-footer, .file-types, .side-title > span, .eyebrow { font: 600 10px/1.45 var(--mono); letter-spacing: .095em; color: var(--quiet); }
+.wordmark span, .workspace-footer, .file-types, .side-title > span, .eyebrow { font: 600 10px/1.45 var(--mono); letter-spacing: .095em; color: var(--quiet); }
 .wordmark span { display: block; margin-top: 5px; font-size: 8.5px; white-space: nowrap; }
 .button, .icon-button { appearance: none; display: inline-flex; align-items: center; justify-content: center; gap: 9px; min-height: 40px; padding: 7px 12px; border: 1px solid transparent; border-radius: 5px; color: var(--text); background: transparent; font-weight: 650; text-align: center; }
 .button:not(:disabled):hover, .icon-button:not(:disabled):hover { background: #303b32; }
@@ -66,8 +66,7 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--lime); }
 .session-item[aria-current] svg { color: var(--lime); }
 .session-item time { color: var(--quiet); font-size: 9px; white-space: nowrap; }
 .sidebar-empty { margin: 0 4px; color: var(--muted); font-size: 12px; }
-.left-footer, .workspace-footer { display: flex; align-items: center; gap: 8px; padding-top: 16px; border-top: 1px solid var(--line-soft); }
-.left-footer { margin-top: auto; font-size: 9px; }
+.workspace-footer { display: flex; align-items: center; gap: 8px; padding-top: 16px; border-top: 1px solid var(--line-soft); }
 .edition { margin-left: auto; }
 .index-dot, .status-dot { width: 6px; height: 6px; display: inline-block; flex: 0 0 auto; border-radius: 50%; background: var(--lime); vertical-align: middle; }
 .status-dot.reconnecting { background: #ffc999; }
@@ -92,8 +91,6 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--lime); }
 .hero h1 em { font-weight: 400; color: var(--lime); }
 .hero-copy > p:last-child { max-width: 380px; width: 91%; color: #b7c3b8; line-height: 1.55; }
 .diagram { position: absolute; top: 50%; right: 0; transform: translateY(-50%); width: clamp(175px, 39%, 294px); height: auto; opacity: .92; }
-.hero-caption { display: flex; position: absolute; gap: 9px; bottom: 13px; right: 13px; color: #a0b4a6; font: 8px/1.4 var(--mono); letter-spacing: .09em; }
-.hero-caption span:first-child { color: var(--lime); }
 .composer { margin-top: 24px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
 .composer-label, .composer-actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .composer-label { min-height: 51px; padding: 9px 15px; }
@@ -280,3 +277,20 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--lime); }
 .chat-typing { display: flex; align-items: center; gap: 8px; }
 .chat-typing svg { flex: none; }
 .chat-composer { display: grid; gap: 10px; padding-top: 12px; border-top: 1px solid var(--line); }
+.editable-roster .roster-list > li { grid-template-columns: 33px minmax(0, 1fr); align-items: start; }
+.delegate-fields { grid-column: 2; display: grid; gap: 10px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.delegate-fields .field { grid-column: auto; }
+.delegate-fields .field:has(textarea) { grid-column: 1 / -1; }
+.roster-balance { padding: 8px 12px; border-left: 2px solid currentColor; background: var(--deep); }
+.roster-balance strong { display: block; margin-top: 4px; }
+@media (max-width: 560px) { .delegate-fields { grid-template-columns: minmax(0, 1fr); } }
+
+@keyframes rise-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: no-preference) {
+  .hero-copy, .composer, .run-heading, .sheet, .chat-bubble { animation: rise-in 230ms ease-out both; }
+  .dialog[open] { animation: rise-in 180ms ease-out both; }
+  .dialog[open]::backdrop, .panel-open { animation: fade-in 180ms ease-out both; }
+  .button, .icon-button, .session-item { transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease, transform 160ms ease; }
+  .button:active:not(:disabled) { transform: translateY(1px); }
+}
