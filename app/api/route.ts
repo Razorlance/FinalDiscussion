@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { briefSchema, countSchema, modelSchema, settingsSchema, terminalStages, type Message, type Model, type Run, type Stage } from '../../lib/contracts';
+import { briefSchema, countSchema, discussionLimit, modelSchema, settingsSchema, terminalStages, type Message, type Model, type Run, type Stage } from '../../lib/contracts';
 import { interruptRun, wakeWorker } from '../../lib/council';
 import { extractDocument } from '../../lib/documents';
 import { apiError, checkHost, json, limitedBody, RequestError } from '../../lib/http';
@@ -24,6 +24,8 @@ const actions = z.discriminatedUnion('action', [
   target.extend({ action: z.literal('approve-brief'), brief: briefSchema, omittedMaterials: z.array(z.number().int().min(0)).max(150).optional() }),
   target.extend({ action: z.literal('start-council'), assignments: z.record(z.string(), modelSchema) }),
   target.extend({ action: z.literal('clarify'), answers: z.string().trim().max(2500) }),
+  target.extend({ action: z.literal('discuss'), text: z.string().trim().min(1).max(2500), recipientId: z.string().max(64).optional() }),
+  target.extend({ action: z.literal('vote-now') }),
   target.extend({ action: z.literal('retry') }),
   target.extend({ action: z.literal('cancel') }),
 ]);
@@ -165,7 +167,7 @@ export async function POST(request: Request) {
         case 'clarify': {
           expectStage(run, 'clarification');
           if (!input.answers) {
-            store.updateRun(run.id, { stage: 'ballot', unresolved: [...run.unresolved, ...run.clarifications], clarifications: [] });
+            store.updateRun(run.id, { stage: 'discussion', unresolved: [...run.unresolved, ...run.clarifications], clarifications: [] });
           } else if (run.brief) {
             const version = run.version + 1;
             store.commitStage(run.id, { stage: 'opinion', version, clarifications: [],
@@ -173,6 +175,21 @@ export async function POST(request: Request) {
           }
           break;
         }
+        case 'discuss': {
+          expectStage(run, 'discussion');
+          if (run.messages.filter(message => message.stage === 'discussion' && message.author === 'user').length >= discussionLimit) {
+            throw new RequestError('Достигнут лимит комментариев. Можно перейти к голосованию.', 409);
+          }
+          const recipients = input.recipientId ? run.personas.filter(persona => persona.id === input.recipientId) : run.personas;
+          if (!recipients.length) throw new RequestError('Участник не найден.');
+          validateModels(recipients.map(persona => persona.model));
+          store.commitStage(run.id, { stage: 'reply' }, [{ ...userMessage(input.text, 'discussion', run.version), recipientId: input.recipientId }], 'message');
+          break;
+        }
+        case 'vote-now':
+          expectStage(run, 'discussion');
+          store.updateRun(run.id, { stage: 'ballot' });
+          break;
         case 'retry':
           expectStage(run, 'paused');
           if (!run.resumeStage) throw new RequestError('Нет этапа для повтора.', 409);

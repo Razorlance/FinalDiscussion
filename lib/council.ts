@@ -97,6 +97,10 @@ export async function processRun(runId: string, signal: AbortSignal): Promise<vo
   const currentMessages = (stage: Stage) => run.messages
     .filter((msg) => msg.stage === stage && msg.version === run.version)
     .map(({ author, text }) => ({ author, text }));
+  const conversation = run.messages.filter(msg => msg.stage === 'discussion' || msg.stage === 'reply')
+    .map(({ author, text, recipientId }) => ({ author, text: author === 'user' ? text : text.slice(0, 1000),
+      ...(recipientId ? { addressedTo: run.personas.find(persona => persona.id === recipientId)?.name } : {}) }));
+  const discussion = { opinions: currentMessages('opinion'), debate: currentMessages('debate'), conversation };
 
   async function task<T>(kind: Kind, model: Model, instructions: string, data: Data,
     schema: z.ZodType<T>, participant = 'system', round = 0, publish?: (value: T) => NewMessage): Promise<T> {
@@ -202,16 +206,30 @@ export async function processRun(runId: string, signal: AbortSignal): Promise<vo
           return;
         }
       }
-      commit({ stage: 'ballot' });
+      commit({ stage: 'discussion' });
+      return;
+    }
+
+    if (run.stage === 'reply') {
+      const latest = run.messages.findLast(msg => msg.author === 'user' && msg.stage === 'discussion');
+      if (!latest) throw new TaskFailure('Не найден комментарий для ответа.');
+      const recipients = latest.recipientId ? run.personas.filter(persona => persona.id === latest.recipientId) : run.personas;
+      if (!recipients.length) throw new TaskFailure('Не найден адресат комментария.');
+      // Exclude partial answers to this turn on retry; all respondents see the same earlier transcript.
+      const earlier = conversation.slice(0, conversation.findLastIndex(item => item.author === 'user'));
+      await parallelMap(recipients, persona => task('debate', persona.model,
+        'Reply directly to the latest user comment as your assigned persona. Acknowledge the objection or new information and explain how it changes your view, if at all. Do not repeat the initial debate. Give a concise public answer in {text,questions}; include relevant follow-up questions only. Never expose private reasoning.',
+        { ...context, persona, ...discussion, conversation: earlier, comment: latest.text }, statementSchema, `${latest.id}:${persona.id}`, 0,
+        ({ text, questions }) => message(persona.name, [text, ...questions].join('\n\n'), persona.model)));
+      commit({ stage: 'discussion' });
       return;
     }
 
     if (run.stage === 'ballot') {
-      const discussion = { opinions: currentMessages('opinion'), debate: currentMessages('debate') };
       let { candidates, rounds } = run;
       if (candidates.length === 0) {
         const { candidates: proposed } = await task('candidates', run.settings.arbiter,
-          'Consolidate the council proposals into 2 to 5 distinct feasible options. '
+          'Consolidate the council proposals into 2 to 5 distinct feasible options. Account for the user’s later comments and the replies. '
           + 'Return {candidates:[{title,description}]} with distinct titles and descriptions. Do not pick a winner.',
           { ...context, ...discussion }, candidatesSchema);
         candidates = proposed.map((item, i) => ({ ...item, id: `candidate-${i + 1}` }));
@@ -228,7 +246,7 @@ export async function processRun(runId: string, signal: AbortSignal): Promise<vo
         const votes = await parallelMap(run.personas, async (persona): Promise<Vote> => {
           const vote = await task('vote', persona.model,
             'Choose exactly one listed candidate ID or null to abstain. Return {choice,reason} '
-            + 'with a short public reason. Your assigned stance does not bind your vote.',
+            + 'with a short public reason. Consider the user’s comments and the replies; your assigned stance does not bind your vote.',
             { ...context, ...discussion, persona, candidates: ballot, round: number }, schema, persona.id, number);
           checkCurrent();
           return { ...vote, personaId: persona.id };
@@ -257,7 +275,7 @@ export async function processRun(runId: string, signal: AbortSignal): Promise<vo
           'Return {text} summarizing the authoritative ballot outcome without changing it. Include majority '
           + 'and minority arguments, unresolved questions, and a practical next step. Clearly distinguish '
           + 'discussion options from professional advice in high-stakes situations.',
-          { ...context, candidates: run.candidates, rounds: run.rounds, result,
+          { ...context, ...discussion, candidates: run.candidates, rounds: run.rounds, result,
             personas: run.personas.map(({ id, name }) => ({ id, name })) }, summarySchema);
         explanation = output.text;
         attributed = true;

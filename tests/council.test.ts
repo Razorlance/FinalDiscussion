@@ -8,7 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { processRun, wakeWorker } from '../lib/council';
 import type { Model, Run, Stage } from '../lib/contracts';
-import { createConversation, createRun, getRun, updateRun } from '../lib/store';
+import { commitStage, createConversation, createRun, getRun, updateRun } from '../lib/store';
 
 const demo: Model = { provider: 'demo', model: 'deterministic-demo' };
 const openai: Model = { provider: 'openai', model: 'test-openai' };
@@ -124,13 +124,20 @@ if (process.argv[2] === '--resume-ballot-fixture') {
     updateRun(id, { stage: 'opinion', version: 2, clarifications: [],
       brief: { ...review.brief, facts: ['Two weeks are available.'] } });
     await step(id, 'debate');
-    const ballot = await step(id, 'ballot');
+    const discussion = await step(id, 'discussion');
     for (const stage of ['opinion', 'debate']) {
       for (const version of [1, 2]) {
-        assert.equal(ballot.messages.filter((msg) => msg.stage === stage && msg.version === version).length, 5);
+        assert.equal(discussion.messages.filter((msg) => msg.stage === stage && msg.version === version).length, 5);
       }
     }
+    assert.equal(discussion.candidates.length, 0);
+    await step(id, 'discussion');
+    const recipient = roster.personas[0];
+    commitStage(id, { stage: 'reply' }, [{ author: 'user', text: 'Can we shorten the trial?', stage: 'discussion', version: 2, recipientId: recipient.id }]);
+    const replied = await step(id, 'discussion');
+    assert.deepEqual(replied.messages.filter(msg => msg.stage === 'reply').map(msg => msg.author), [recipient.name]);
 
+    updateRun(id, { stage: 'ballot' });
     const summary = await step(id, 'summary');
     assert.equal(summary.rounds.length, 2);
     const [first, second, third] = summary.candidates.map(({ id }) => id);

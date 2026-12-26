@@ -1,19 +1,21 @@
 'use client';
 
-import { useState } from 'react';
-import { ArrowRight, Check, CircleHelp, ClipboardList, LoaderCircle, RotateCcw, Square, UsersRound, Vote } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { ArrowRight, Check, CircleHelp, ClipboardList, LoaderCircle, MessageSquare, RotateCcw, Send, Square, UsersRound, Vote } from 'lucide-react';
 import type { Brief, Model, Run, Stage } from '../lib/contracts';
+import { discussionLimit } from '../lib/contracts';
+import { providerNames } from '../lib/providers';
 
 export const stageName: Record<Stage, string> = {
   secretarial: 'Подготовка брифа', review: 'Проверка брифа', forming: 'Подбор состава', roster: 'Утверждение состава',
-  opinion: 'Мнения участников', debate: 'Дискуссия', clarification: 'Уточнение совета', ballot: 'Голосование',
+  opinion: 'Мнения участников', debate: 'Дискуссия', clarification: 'Уточнение совета', discussion: 'Ваш ход', reply: 'Совет отвечает', ballot: 'Голосование',
   summary: 'Подготовка решения', complete: 'Решение готово', paused: 'Приостановлено', cancelled: 'Отменено',
 };
 
 const phases = [
   { title: 'Бриф', stages: ['secretarial', 'review'] },
   { title: 'Состав', stages: ['forming', 'roster'] },
-  { title: 'Дискуссия', stages: ['opinion', 'debate', 'clarification'] },
+  { title: 'Дискуссия', stages: ['opinion', 'debate', 'clarification', 'discussion', 'reply'] },
   { title: 'Голосование', stages: ['ballot'] },
   { title: 'Решение', stages: ['summary', 'complete'] },
 ];
@@ -29,7 +31,6 @@ export function StageTrack({ run }: { run?: Run }) {
 }
 
 export const modelKey = (model: Model) => `${model.provider}:${model.model}`;
-const providerNames = { openai: 'OpenAI', anthropic: 'Anthropic', demo: 'Демо' };
 export const modelName = (model: Model) => `${providerNames[model.provider]} / ${model.model}`;
 
 export function ModelSelect({ label, model, models, onChange, disabled }: {
@@ -53,7 +54,7 @@ const briefFields = [
   ['facts', 'Известные факты'], ['gaps', 'Пробелы в данных'], ['questions', 'Вопросы секретаря'],
 ] as const;
 const stanceName = { neutral: 'Нейтральная позиция', support: 'В поддержку', challenge: 'Критическая позиция' };
-const working = new Set<Stage>(['secretarial', 'forming', 'opinion', 'debate', 'ballot', 'summary']);
+const working = new Set<Stage>(['secretarial', 'forming', 'opinion', 'debate', 'reply', 'ballot', 'summary']);
 
 function BriefReview({ brief, busy, canClarify, request }: { brief: Brief; busy: boolean; canClarify: boolean; request: (consent: Consent) => void }) {
   const [question, setQuestion] = useState(brief.question);
@@ -107,8 +108,64 @@ function CouncilClarification({ run, busy, request }: { run: Run; busy: boolean;
     <div className="sheet-title"><CircleHelp size={19} /><div><p className="eyebrow">03 / ДИСКУССИЯ</p><h2 id="clarify-heading">Совет просит уточнить</h2></div></div>
     <ul className="questions">{run.clarifications.map((question, index) => <li key={index}>{question}</li>)}</ul>
     <label className="field"><span>Ответы совету</span><textarea value={answers} maxLength={2500} onChange={(event) => setAnswers(event.target.value)} rows={4} /></label>
-    <div className="sheet-actions"><button className="button outline" disabled={busy} onClick={() => request({ title: 'Пропустить уточнение?', description: 'Вопросы останутся в протоколе как открытые. Совет продолжит работу и перейдёт к голосованию на основе текущего брифа.', confirm: 'Подтвердить пропуск', action: 'clarify', data: { answers: '' } })}>Пропустить уточнение</button>
+    <div className="sheet-actions"><button className="button outline" disabled={busy} onClick={() => request({ title: 'Пропустить уточнение?', description: 'Вопросы останутся в протоколе как открытые. Вы сможете обсудить их в чате или запустить голосование.', confirm: 'Подтвердить пропуск', action: 'clarify', data: { answers: '' } })}>Пропустить уточнение</button>
       <button className="button primary" disabled={busy || !answers.trim()} onClick={() => request({ title: 'Отправить уточнение?', description: 'Ваши ответы будут переданы моделям и войдут в обновлённую версию брифа.', confirm: 'Подтвердить отправку', action: 'clarify', data: { answers: answers.trim() } })}>Отправить уточнение <ArrowRight size={16} /></button></div>
+  </section>;
+}
+
+function DiscussionChat({ run, busy, request, send }: {
+  run: Run; busy: boolean; request: (consent: Consent) => void; send: (text: string, recipientId?: string) => Promise<boolean>;
+}) {
+  const [draft, setDraft] = useState('');
+  const [recipient, setRecipient] = useState('');
+  const feed = useRef<HTMLOListElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const follow = useRef(true);
+  const count = run.messages.length;
+  useEffect(() => {
+    const node = feed.current;
+    if (node && follow.current) node.scrollTop = node.scrollHeight;
+  }, [count]);
+  const open = run.stage === 'discussion';
+  const typing = ['opinion', 'debate', 'reply'].includes(run.stage);
+  const active = open || typing || (run.stage === 'paused' && run.resumeStage === 'reply');
+  const used = run.messages.filter(msg => msg.author === 'user' && msg.stage === 'discussion').length;
+  const limit = used >= discussionLimit;
+  const name = (id?: string) => run.personas.find(persona => persona.id === id)?.name;
+  return <section className="sheet journal discussion-chat" aria-labelledby="journal-heading">
+    <div className="sheet-title"><MessageSquare size={19} /><div><p className="eyebrow">03 / ДИСКУССИЯ</p><h2 id="journal-heading">Чат совета</h2></div></div>
+    <ol ref={feed} className="chat-feed" role="log" aria-label="Реплики обсуждения" aria-live="polite" tabIndex={0} onScroll={event => {
+      const node = event.currentTarget;
+      follow.current = node.scrollHeight - node.scrollTop - node.clientHeight < 72;
+    }}>{run.messages.map(message => {
+      const speaker = run.personas.find(persona => persona.name === message.author);
+      return <li key={message.id} className={message.author === 'user' ? 'chat-bubble own' : 'chat-bubble'}>
+        <div className="message-meta"><strong>{message.author === 'user' ? 'Вы' : message.author === 'Secretary' ? 'Секретарь' : message.author === 'Arbiter' ? 'Арбитр' : message.author}</strong>
+          {name(message.recipientId) && <span>Кому: {name(message.recipientId)}</span>}
+          <span>{stageName[message.stage]}{message.version < run.version ? ` · Версия ${message.version}` : ''}</span>
+          <time dateTime={message.at}>{new Intl.DateTimeFormat('ru-RU', { timeStyle: 'short' }).format(new Date(message.at))}</time></div>
+        <p className="prose">{message.text}</p>
+        <div className="chat-bubble-footer">{message.model && <small>{modelName(message.model)}</small>}
+          {open && !limit && speaker && <button type="button" className="text-button" aria-label={`Ответить: ${speaker.name}`} onClick={() => { setRecipient(speaker.id); input.current?.focus(); }}>Ответить</button>}</div>
+      </li>;
+    })}</ol>
+    {typing && <p className="hint chat-typing" role="status"><LoaderCircle className="spin" size={15} /> {run.stage === 'opinion' ? 'Участники готовят первые мнения.' : run.stage === 'debate' ? 'Участники отвечают друг другу.' : 'Совет готовит ответы на ваш комментарий.'} Реплики появляются по мере готовности.</p>}
+    {active && <form className="chat-composer" onSubmit={async event => {
+      event.preventDefault();
+      if (!open || busy || limit || !draft.trim()) return;
+      follow.current = true;
+      if (await send(draft.trim(), recipient || undefined)) setDraft('');
+    }}>
+      {limit ? <p className="hint">Лимит комментариев достигнут. Можно начать голосование.</p> : <>
+        <label className="field"><span>Кому ответить</span><select value={recipient} onChange={event => setRecipient(event.target.value)}><option value="">Всему совету</option>{run.personas.map(persona => <option key={persona.id} value={persona.id}>{persona.name}</option>)}</select></label>
+        <label className="field"><span>Ваш комментарий</span><textarea ref={input} rows={3} maxLength={2500} value={draft} onChange={event => setDraft(event.target.value)} placeholder="Задайте вопрос, возразите или добавьте важный факт" /></label>
+        <p className="hint">{open ? 'Отправленный текст увидят выбранные модели. Перед голосованием весь совет получит переписку.' : 'Черновик можно набрать сейчас. Отправка станет доступна после ответов совета.'}</p>
+      </>}
+      <div className="sheet-actions">
+        {!limit && <button type="submit" className="button primary" disabled={!open || busy || !draft.trim()}><Send size={15} /> Отправить комментарий</button>}
+        {open && <button type="button" className="button outline" disabled={busy} onClick={() => request({ title: 'Начать голосование?', description: `Совет учтёт переписку и проголосует. После этого новые комментарии в этом обсуждении не принимаются.${draft.trim() ? ' Неотправленный черновик не войдёт в обсуждение.' : ''}`, confirm: 'Подтвердить голосование', action: 'vote-now' })}><Vote size={16} /> Начать голосование</button>}
+      </div>
+    </form>}
   </section>;
 }
 
@@ -128,7 +185,7 @@ function Ledger({ run }: { run: Run }) {
   </section>;
 }
 
-export function RunView({ run, models, busy, request: onRequest }: { run: Run; models: Model[]; busy: boolean; request: (consent: Consent) => void }) {
+export function RunView({ run, models, busy, request: onRequest, send }: { run: Run; models: Model[]; busy: boolean; request: (consent: Consent) => void; send: (text: string, recipientId?: string) => Promise<boolean> }) {
   const stage = run.stage;
   const request = (consent: Consent) => onRequest({ ...consent, data: { ...consent.data, runId: run.id } });
   return <div className="run-view">
@@ -138,14 +195,12 @@ export function RunView({ run, models, busy, request: onRequest }: { run: Run; m
     </section>
     {run.error && <p className="error" role="alert">{run.error}</p>}
     {stage === 'review' && run.brief && <BriefReview key={`${run.id}:${run.version}`} brief={run.brief} canClarify={!run.messages.some((message) => message.stage === 'review' && message.author === 'user')} busy={busy} request={request} />}
+    {stage === 'roster' && <Roster key={`roster:${run.id}`} run={run} models={models} busy={busy} request={request} />}
+    <DiscussionChat key={`chat:${run.id}`} run={run} busy={busy} request={request} send={send} />
     {stage === 'clarification' && <CouncilClarification key={`${run.id}:${run.version}`} run={run} busy={busy} request={request} />}
-    {run.personas.length > 0 && <Roster key={`${run.id}:${stage === 'roster'}`} run={run} models={models} busy={busy} request={request} />}
     {(run.result || run.candidates.length > 0 || run.rounds.length > 0 || run.unresolved.length > 0) && <Ledger run={run} />}
+    {run.personas.length > 0 && stage !== 'roster' && <details className="fold"><summary>Состав совета <span>{run.personas.length}</span></summary><Roster run={run} models={models} busy={busy} request={request} /></details>}
     {run.brief && stage !== 'review' && <details className="fold"><summary>Бриф обсуждения <span>Версия {run.version}</span></summary><div className="round-body"><p className="prose">{run.brief.question}</p>{run.brief.urgent && <p className="status-label">Срочный вопрос</p>}{briefFields.map(([key, label]) => run.brief![key].length > 0 && <div key={key}><h3>{label}</h3><ul className="questions">{run.brief![key].map((item, index) => <li key={index}>{item}</li>)}</ul></div>)}</div></details>}
-    {run.messages.length > 0 && <section className="sheet journal" aria-labelledby="journal-heading">
-      <div className="sheet-title"><ClipboardList size={19} /><div><p className="eyebrow">АРХИВ ЗАСЕДАНИЯ</p><h2 id="journal-heading">Ход обсуждения</h2></div></div>
-      <ol>{run.messages.map((message) => <li key={message.id}><div className="message-meta"><strong>{message.author === 'user' ? 'Вы' : message.author === 'Secretary' ? 'Секретарь' : message.author === 'Arbiter' ? 'Арбитр' : message.author}</strong><span>{stageName[message.stage]} · Версия {message.version}</span><time dateTime={message.at}>{new Intl.DateTimeFormat('ru-RU', { timeStyle: 'short' }).format(new Date(message.at))}</time></div><p className="prose">{message.text}</p>{message.model && <small>{modelName(message.model)}</small>}</li>)}</ol>
-    </section>}
     {stage !== 'complete' && stage !== 'cancelled' && <div className="process-controls">
       {stage === 'paused' && <button className="button outline" disabled={busy} onClick={() => request({ title: 'Повторить этап?', description: 'Система возобновит работу с последнего сохранённого этапа и при необходимости снова обратится к выбранным моделям.', confirm: 'Подтвердить повтор', action: 'retry' })}><RotateCcw size={15} /> Повторить этап</button>}
       <button className="button ghost" disabled={busy} onClick={() => request({ title: 'Отменить процесс?', description: 'Новые этапы не запустятся. Уже сохранённые материалы и протокол останутся в сессии.', confirm: 'Подтвердить отмену', action: 'cancel' })}><Square size={14} /> Отменить процесс</button>

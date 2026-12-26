@@ -6,11 +6,12 @@ import { ArrowDownRight, ArrowRight, ArrowUpRight, FileText, Layers, LoaderCircl
 import type { Attachment, Brief, Model, Run } from '../lib/contracts';
 import { ModelSelect, RunView, StageTrack, modelKey, modelName, stageName } from './council-ui';
 import type { Consent } from './council-ui';
+import { ProviderSettings } from './provider-settings';
 
 type Session = { id: string; title: string; updatedAt: string };
 type Detail = { id: string; title: string; runs: Run[]; attachments: Attachment[] };
 type Material = { attachmentId: string; label: string };
-type Modal = (Consent & { preview?: ReactNode }) | { kind: 'rename'; title: string } | { kind: 'preview'; attachment: Attachment };
+type Modal = (Consent & { preview?: ReactNode }) | { kind: 'rename'; title: string } | { kind: 'preview'; attachment: Attachment } | { kind: 'providers' };
 
 async function api<T>(query = '', init?: RequestInit): Promise<T> {
   const response = await fetch(`/api${query}`, { cache: 'no-store', ...init });
@@ -242,6 +243,17 @@ export default function Home() {
     show({ ...consent, preview });
   }
 
+  async function sendComment(text: string, recipientId?: string) {
+    if (!run || !activeId || posting.current) return false;
+    let sent = false;
+    await perform(async () => {
+      await post('discuss', { conversationId: activeId, runId: run.id, text, recipientId });
+      sent = true;
+      await refreshDetail(activeId);
+    });
+    return sent;
+  }
+
   async function confirm(consent: Consent) {
     await perform(async () => {
       const id = selection.current ?? (consent.action === 'start' ? await create(true) : null);
@@ -324,7 +336,7 @@ export default function Home() {
           </select></label>}
           {canStartAgain && <button className="button outline" disabled={busy} onClick={() => { setCompose(!compose); if (!compose) requestAnimationFrame(() => questionInput.current?.focus()); }}>{compose ? <MessageSquare size={15} /> : <Plus size={15} />}{compose ? 'К протоколу' : 'Новое обсуждение'}</button>}
         </div>}
-        {activeId && !detail && !detailError ? <div className="loading" role="status"><LoaderCircle className="spin" size={19} /> Открываем сессию…</div> : run ? <RunView run={run} models={models} busy={busy} request={requestRun} /> : !detailError && <>
+        {activeId && !detail && !detailError ? <div className="loading" role="status"><LoaderCircle className="spin" size={19} /> Открываем сессию…</div> : run ? <RunView run={run} models={models} busy={busy} request={requestRun} send={sendComment} /> : !detailError && <>
           <section className="hero" aria-labelledby="welcome-heading">
             <div className="hero-copy"><p className="eyebrow"><span className="index-dot" /> КОМНАТА ДЛЯ РЕШЕНИЙ</p><h1 id="welcome-heading">Поставьте вопрос<br className="desktop-break" /> на <em>совет.</em></h1><p>Разберите сложный выбор с несколькими точками зрения. Совет взвесит аргументы, проголосует и объяснит своё решение.</p></div>
             <Diagram />
@@ -352,7 +364,8 @@ export default function Home() {
         <ModelSelect label="Модель по умолчанию" models={models} model={displayedSettings?.default} disabled={busy || Boolean(run)} onChange={(model) => setChosen({ ...chosen, default: model })} />
         <ModelSelect label="Модель секретаря" models={models} model={displayedSettings?.secretary} disabled={busy || Boolean(run)} onChange={(model) => setChosen({ ...chosen, secretary: model })} />
         <ModelSelect label="Модель арбитра" models={models} model={displayedSettings?.arbiter} disabled={busy || Boolean(run)} onChange={(model) => setChosen({ ...chosen, arbiter: model })} />
-        {!loadingIndex && !models.length && <p className="hint">Нет настроенных моделей. Для запуска нужна хотя бы одна доступная модель.</p>}
+        <button type="button" className="button outline" disabled={busy} onClick={() => show({ kind: 'providers' })}><Settings2 size={15} /> API-провайдеры</button>
+        {!loadingIndex && !models.length && <p className="hint">Добавьте API-ключ и модель в настройках провайдеров, чтобы начать обсуждение.</p>}
       </div></details>
       <details className="inspector" open><summary><span className="section-index" aria-hidden="true">02</span> Материалы <span className="panel-count" aria-hidden="true">{run ? run.materials.length : attachments.length}</span></summary><div className="inspector-body">
         {run ? <>{run.materials.length ? <MaterialPreview materials={run.materials} /> : <p className="hint">В это обсуждение не включены материалы.</p>}</> : <>
@@ -371,6 +384,9 @@ export default function Home() {
     </aside>
     <input ref={fileInput} className="visually-hidden" type="file" aria-label="Прикрепить файл" tabIndex={-1} disabled={busy || Boolean(run)} accept=".pdf,.docx,.txt,.md" onChange={upload} />
 
+    {modal && 'kind' in modal && modal.kind === 'providers' && <DialogShell title="API-провайдеры" close={() => setModal(null)} busy={busy}>
+      <ProviderSettings onChange={() => void refreshList()} onBusy={setBusy} />
+    </DialogShell>}
     {modal && 'kind' in modal && modal.kind === 'preview' && <DialogShell title={modal.attachment.name} close={() => setModal(null)} busy={busy}>
       <div className="dialog-body"><p className="hint">{bytes(modal.attachment.size)} · Фрагментов: {modal.attachment.fragments.length}</p>{modal.attachment.truncated && <p className="hint">Текст извлечён частично.</p>}{modal.attachment.fragments.map((fragment) => <section key={fragment.label} className="preview-fragment"><h3>{fragment.label}</h3><p className="prose">{fragment.text}</p></section>)}</div>
     </DialogShell>}

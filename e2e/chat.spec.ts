@@ -31,6 +31,16 @@ test('document consent, clarification, runoff and session history', async ({ pag
   await page.getByRole('textbox', { name: 'Ответы совету' }).fill('На пробный период есть две недели.');
   await page.getByRole('button', { name: 'Отправить уточнение' }).click();
   await dialog(page).getByRole('button', { name: 'Подтвердить отправку' }).click();
+  const feed = page.getByRole('log', { name: 'Реплики обсуждения' });
+  await expect(feed.getByText('Мнения участников', { exact: true }).first()).toBeAttached();
+  await expect(page.getByText('РЕШЕНИЕ СОВЕТА', { exact: true })).toHaveCount(0);
+  await page.getByLabel('Кому ответить').selectOption({ label: 'Alex' });
+  await page.getByLabel('Ваш комментарий').fill('Можем ли мы сократить пробный период?');
+  await page.getByRole('button', { name: 'Отправить комментарий' }).click();
+  await expect(feed.getByText('Кому: Alex', { exact: true })).toBeAttached();
+  await expect(feed.getByText(/Отвечая на ваш комментарий/)).toHaveCount(1);
+  await page.getByRole('button', { name: 'Начать голосование' }).click();
+  await dialog(page).getByRole('button', { name: 'Подтвердить голосование' }).click();
   await expect(page.getByText('РЕШЕНИЕ СОВЕТА', { exact: true })).toBeVisible();
   await expect(page.getByText(/Раунд 2/i).first()).toBeVisible();
 
@@ -54,6 +64,8 @@ test('shows absence of majority instead of choosing a winner', async ({ page }) 
   const consent = await start(page, 'Оставить ли текущий порядок? demo split');
   await consent.getByRole('button', { name: 'Подтвердить запуск' }).click();
   await approveAndConvene(page);
+  await page.getByRole('button', { name: 'Начать голосование' }).click();
+  await dialog(page).getByRole('button', { name: 'Подтвердить голосование' }).click();
   await expect(page.getByRole('heading', { name: 'Большинство не достигнуто' })).toBeVisible();
   await expect(page.getByText('РЕШЕНИЕ СОВЕТА', { exact: true })).toHaveCount(0);
 });

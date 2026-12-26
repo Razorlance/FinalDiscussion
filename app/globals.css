@@ -269,3 +269,14 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--lime); }
 @media (prefers-reduced-motion: reduce) {
   .spin { animation: none; }
 }
+.provider-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+.provider-form { display: grid; gap: 12px; }
+.provider-form .sheet-actions { flex-wrap: wrap; }
+.chat-feed { display: flex; flex-direction: column; gap: 10px; max-height: min(55dvh, 580px); overflow-y: auto; scrollbar-gutter: stable; padding: 3px 5px 3px 3px !important; }
+.journal .chat-bubble { align-self: flex-start; width: min(100%, 94%); padding: 10px 12px; border: 1px solid var(--line); border-radius: 4px 12px 12px; background: var(--deep); overflow-wrap: anywhere; }
+.journal .chat-bubble.own { align-self: flex-end; background: var(--surface); border-color: var(--quiet); border-radius: 12px 4px 12px 12px; }
+.chat-bubble-footer { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.chat-bubble-footer .text-button { font-size: 12px; }
+.chat-typing { display: flex; align-items: center; gap: 8px; }
+.chat-typing svg { flex: none; }
+.chat-composer { display: grid; gap: 10px; padding-top: 12px; border-top: 1px solid var(--line); }
