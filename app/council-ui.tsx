@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, Check, CircleHelp, ClipboardList, LoaderCircle, MessageSquare, RotateCcw, Send, Square, UsersRound, Vote } from 'lucide-react';
 import type { Brief, Model, Run, Stage } from '../lib/contracts';
 import { discussionLimit, isBalancedCouncil } from '../lib/contracts';
+import { MathPreview, MathText, RichText } from './math-text';
 import { providerNames } from '../lib/providers';
 
 export const stageName: Record<Stage, string> = {
@@ -77,9 +78,11 @@ function BriefReview({ brief, busy, canClarify, request }: { brief: Brief; busy:
     {canClarify && brief.questions.length > 0 && <div className="clarification">
       <h3>Секретарь просит уточнить</h3><ul>{brief.questions.map((item, i) => <li key={i}>{item}</li>)}</ul>
       <label className="field"><span>Ответы секретарю</span><textarea value={answers} maxLength={2500} onChange={(event) => setAnswers(event.target.value)} rows={3} /></label>
+      <MathPreview text={answers} />
       <button className="button outline" disabled={busy || !answers.trim()} onClick={() => request({ title: 'Отправить ответы секретарю?', description: 'Ответы и контекст обсуждения будут переданы модели секретаря. Секретарь подготовит обновлённый бриф.', confirm: 'Подтвердить отправку', action: 'secretary-clarify', data: { answers: answers.trim() } })}>Отправить секретарю <ArrowRight size={15} /></button>
     </div>}
     <label className="field"><span>Вопрос в брифе</span><textarea value={question} rows={2} maxLength={8000} onChange={(event) => setQuestion(event.target.value)} /></label>
+    <MathPreview text={question} />
     <div className="brief-grid">{briefFields.map(([key, label]) => <label className="field" key={key}><span>{label}</span><textarea rows={3} value={fields[key]} onChange={(event) => setFields({ ...fields, [key]: event.target.value })} /></label>)}</div>
     {limitsExceeded && <p className="warning" role="status">Допустимо до 12 пунктов на список (до 3 вопросов) и 2 500 символов на пункт.</p>}
     <div className="sheet-actions"><label className="check-line"><input type="checkbox" aria-describedby="urgent-explanation" checked={urgent} disabled={brief.urgent} onChange={(event) => setUrgent(event.target.checked)} /> Срочный вопрос</label>
@@ -131,8 +134,9 @@ function CouncilClarification({ run, busy, request }: { run: Run; busy: boolean;
   const [answers, setAnswers] = useState('');
   return <section className="sheet" aria-labelledby="clarify-heading">
     <div className="sheet-title"><CircleHelp size={19} /><div><p className="eyebrow">03 / ДИСКУССИЯ</p><h2 id="clarify-heading">Совет просит уточнить</h2></div></div>
-    <ul className="questions">{run.clarifications.map((question, index) => <li key={index}>{question}</li>)}</ul>
+    <ul className="questions">{run.clarifications.map((question, index) => <li key={index}><MathText text={question} /></li>)}</ul>
     <label className="field"><span>Ответы совету</span><textarea value={answers} maxLength={2500} onChange={(event) => setAnswers(event.target.value)} rows={4} /></label>
+    <MathPreview text={answers} hint />
     <div className="sheet-actions"><button className="button outline" disabled={busy} onClick={() => request({ title: 'Пропустить уточнение?', description: 'Вопросы останутся в протоколе как открытые. Вы сможете обсудить их в чате или запустить голосование.', confirm: 'Подтвердить пропуск', action: 'clarify', data: { answers: '' } })}>Пропустить уточнение</button>
       <button className="button primary" disabled={busy || !answers.trim()} onClick={() => request({ title: 'Отправить уточнение?', description: 'Ваши ответы будут переданы моделям и войдут в обновлённую версию брифа.', confirm: 'Подтвердить отправку', action: 'clarify', data: { answers: answers.trim() } })}>Отправить уточнение <ArrowRight size={16} /></button></div>
   </section>;
@@ -164,12 +168,14 @@ function DiscussionChat({ run, busy, request, send }: {
       follow.current = node.scrollHeight - node.scrollTop - node.clientHeight < 72;
     }}>{run.messages.map(message => {
       const speaker = run.personas.find(persona => persona.name === message.author);
-      return <li key={message.id} className={message.author === 'user' ? 'chat-bubble own' : 'chat-bubble'}>
+      return <li key={message.id} data-stance={speaker?.stance} className={message.author === 'user' ? 'chat-bubble own' : 'chat-bubble'}>
         <div className="message-meta"><strong>{message.author === 'user' ? 'Вы' : message.author === 'Secretary' ? 'Секретарь' : message.author === 'Arbiter' ? 'Арбитр' : message.author}</strong>
+          {speaker && <span className="stance-badge">{stanceName[speaker.stance]}</span>}
           {name(message.recipientId) && <span>Кому: {name(message.recipientId)}</span>}
           <span>{stageName[message.stage]}{message.version < run.version ? ` · Версия ${message.version}` : ''}</span>
           <time dateTime={message.at}>{new Intl.DateTimeFormat('ru-RU', { timeStyle: 'short' }).format(new Date(message.at))}</time></div>
-        <p className="prose">{message.text}</p>
+        {speaker && <div className="speaker-position"><strong>{speaker.role}</strong>{speaker.position && <span><MathText text={speaker.position} /></span>}</div>}
+        <RichText text={message.text} />
         <div className="chat-bubble-footer">{message.model && <small>{modelName(message.model)}</small>}
           {open && !limit && speaker && <button type="button" className="text-button" aria-label={`Ответить: ${speaker.name}`} onClick={() => { setRecipient(speaker.id); input.current?.focus(); }}>Ответить</button>}</div>
       </li>;
@@ -183,7 +189,8 @@ function DiscussionChat({ run, busy, request, send }: {
     }}>
       {limit ? <p className="hint">Лимит комментариев достигнут. Можно начать голосование.</p> : <>
         <label className="field"><span>Кому ответить</span><select value={recipient} onChange={event => setRecipient(event.target.value)}><option value="">Всему совету</option>{run.personas.map(persona => <option key={persona.id} value={persona.id}>{persona.name}</option>)}</select></label>
-        <label className="field"><span>Ваш комментарий</span><textarea ref={input} rows={3} maxLength={2500} value={draft} onChange={event => setDraft(event.target.value)} placeholder="Задайте вопрос, возразите или добавьте важный факт" /></label>
+         <label className="field"><span>Ваш комментарий</span><textarea ref={input} rows={3} maxLength={2500} value={draft} onChange={event => setDraft(event.target.value)} placeholder="Задайте вопрос, возразите или добавьте важный факт" /></label>
+         <MathPreview text={draft} hint />
         <p className="hint">{open ? 'Отправленный текст увидят выбранные модели. Перед голосованием весь совет получит переписку.' : 'Черновик можно набрать сейчас. Отправка станет доступна после ответов совета.'}</p>
       </>}
       <div className="sheet-actions">
@@ -200,12 +207,12 @@ function Ledger({ run }: { run: Run }) {
   const winner = run.result?.winnerId;
   return <section className="sheet ledger" aria-labelledby="ledger-heading">
     <div className="sheet-title"><Vote size={19} /><div><p className="eyebrow">04–05 / ПРОТОКОЛ</p><h2 id="ledger-heading">Голосование и решение</h2></div></div>
-    {run.result && <div className="result"><p className="eyebrow">{winner ? 'РЕШЕНИЕ СОВЕТА' : 'БЕЗ ПОБЕДИТЕЛЯ'}</p><h3>{winner ? candidateName(winner) : 'Большинство не достигнуто'}</h3><p className="hint">Порог принятия: {run.result.threshold}</p>{run.result.summary && <p className="prose">{run.result.summary}</p>}</div>}
-    {run.unresolved.length > 0 && <div><h3>Открытые вопросы</h3><ul className="questions">{run.unresolved.map((item, index) => <li key={index}>{item}</li>)}</ul></div>}
-    {run.candidates.length > 0 && <ul className="candidate-list">{run.candidates.map((candidate, index) => <li key={candidate.id}><span className="eyebrow">{String(index + 1).padStart(2, '0')}</span><div><h3>{candidate.title}</h3><p className="prose">{candidate.description}</p></div></li>)}</ul>}
+    {run.result && <div className="result"><p className="eyebrow">{winner ? 'РЕШЕНИЕ СОВЕТА' : 'БЕЗ ПОБЕДИТЕЛЯ'}</p><h3>{winner ? <MathText text={candidateName(winner)} /> : 'Большинство не достигнуто'}</h3><p className="hint">Порог принятия: {run.result.threshold}</p>{run.result.summary && <RichText text={run.result.summary} />}</div>}
+    {run.unresolved.length > 0 && <div><h3>Открытые вопросы</h3><ul className="questions">{run.unresolved.map((item, index) => <li key={index}><MathText text={item} /></li>)}</ul></div>}
+    {run.candidates.length > 0 && <ul className="candidate-list">{run.candidates.map((candidate, index) => <li key={candidate.id}><span className="eyebrow">{String(index + 1).padStart(2, '0')}</span><div><h3><MathText text={candidate.title} /></h3><p className="prose"><MathText text={candidate.description} /></p></div></li>)}</ul>}
     {run.rounds.map((round) => <details className="fold" key={round.number} open><summary>Раунд {round.number} <span>{round.votes.length} голосов</span></summary><div className="round-body">
-      <dl className="totals">{round.candidateIds.map((id) => <div key={id}><dt>{candidateName(id)}</dt><dd>{round.totals[id] ?? 0}</dd></div>)}</dl>
-      <ul className="vote-list">{round.votes.map((vote) => <li key={vote.personaId}><strong>{personaName(vote.personaId)}</strong><span>{vote.choice ? candidateName(vote.choice) : 'Воздержался'}</span>{vote.reason && <p className="prose">{vote.reason}</p>}</li>)}</ul>
+      <dl className="totals">{round.candidateIds.map((id) => <div key={id}><dt><MathText text={candidateName(id)} /></dt><dd>{round.totals[id] ?? 0}</dd></div>)}</dl>
+      <ul className="vote-list">{round.votes.map((vote) => <li key={vote.personaId}><strong>{personaName(vote.personaId)}</strong><span>{vote.choice ? <MathText text={candidateName(vote.choice)} /> : 'Воздержался'}</span>{vote.reason && <p className="prose"><MathText text={vote.reason} /></p>}</li>)}</ul>
     </div></details>)}
   </section>;
 }
@@ -215,7 +222,7 @@ export function RunView({ run, models, busy, request: onRequest, send }: { run: 
   const request = (consent: Consent) => onRequest({ ...consent, data: { ...consent.data, runId: run.id } });
   return <div className="run-view">
     <section className="run-heading" aria-labelledby="run-question">
-      <p className="eyebrow"><span className="index-dot" /> ПОВЕСТКА СОВЕТА</p><h1 id="run-question">{run.question}</h1>
+      <p className="eyebrow"><span className="index-dot" /> ПОВЕСТКА СОВЕТА</p><h1 id="run-question"><MathText text={run.question} /></h1>
       <div className="run-meta"><span className="status-label" role="status">{working.has(stage) ? <LoaderCircle className="spin" size={15} /> : stage === 'complete' ? <Check size={15} /> : <span className="status-dot" />}{stageName[stage]}</span><span>Версия {run.version}</span><span>Участников: {run.count}</span></div>
     </section>
     {run.error && <p className="error" role="alert">{run.error}</p>}
@@ -225,7 +232,7 @@ export function RunView({ run, models, busy, request: onRequest, send }: { run: 
     {stage === 'clarification' && <CouncilClarification key={`${run.id}:${run.version}`} run={run} busy={busy} request={request} />}
     {(run.result || run.candidates.length > 0 || run.rounds.length > 0 || run.unresolved.length > 0) && <Ledger run={run} />}
     {run.personas.length > 0 && stage !== 'roster' && <details className="fold"><summary>Состав совета <span>{run.personas.length}</span></summary><Roster run={run} models={models} busy={busy} request={request} /></details>}
-    {run.brief && stage !== 'review' && <details className="fold"><summary>Бриф обсуждения <span>Версия {run.version}</span></summary><div className="round-body"><p className="prose">{run.brief.question}</p>{run.brief.urgent && <p className="status-label">Срочный вопрос</p>}{briefFields.map(([key, label]) => run.brief![key].length > 0 && <div key={key}><h3>{label}</h3><ul className="questions">{run.brief![key].map((item, index) => <li key={index}>{item}</li>)}</ul></div>)}</div></details>}
+    {run.brief && stage !== 'review' && <details className="fold"><summary>Бриф обсуждения <span>Версия {run.version}</span></summary><div className="round-body"><p className="prose"><MathText text={run.brief.question} /></p>{run.brief.urgent && <p className="status-label">Срочный вопрос</p>}{briefFields.map(([key, label]) => run.brief![key].length > 0 && <div key={key}><h3>{label}</h3><ul className="questions">{run.brief![key].map((item, index) => <li key={index}><MathText text={item} /></li>)}</ul></div>)}</div></details>}
     {stage !== 'complete' && stage !== 'cancelled' && <div className="process-controls">
       {stage === 'paused' && <button className="button outline" disabled={busy} onClick={() => request({ title: 'Повторить этап?', description: 'Система возобновит работу с последнего сохранённого этапа и при необходимости снова обратится к выбранным моделям.', confirm: 'Подтвердить повтор', action: 'retry' })}><RotateCcw size={15} /> Повторить этап</button>}
       <button className="button ghost" disabled={busy} onClick={() => request({ title: 'Отменить процесс?', description: 'Новые этапы не запустятся. Уже сохранённые материалы и протокол останутся в сессии.', confirm: 'Подтвердить отмену', action: 'cancel' })}><Square size={14} /> Отменить процесс</button>

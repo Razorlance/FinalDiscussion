@@ -2,6 +2,19 @@ import { expect, test, type Page } from '@playwright/test';
 
 const dialog = (page: Page) => page.getByRole('dialog');
 
+test('previews Markdown tables and code alongside display math', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('textbox', { name: /Вопрос для совета/ }).fill([
+    '| Вариант | Балл |', '| --- | --- |', '| А | 5 |', '',
+    '$$x^2$$', '', '```text', '$literal$', '```', '', '<b>сырой HTML</b>',
+  ].join('\n'));
+  const preview = page.locator('.math-preview');
+  await expect(preview.getByRole('table')).toBeVisible();
+  await expect(preview.locator('.katex-display')).toBeVisible();
+  await expect(preview.locator('pre code')).toHaveText('$literal$');
+  await expect(preview.locator('b')).toHaveCount(0);
+});
+
 async function start(page: Page, question: string) {
   await page.getByRole('textbox', { name: /Вопрос для совета/ }).fill(question);
   await page.getByRole('button', { name: 'Начать обсуждение' }).click();
@@ -35,10 +48,15 @@ test('document consent, clarification, runoff and session history', async ({ pag
   await expect(feed.getByText('Мнения участников', { exact: true }).first()).toBeAttached();
   await expect(page.getByText('РЕШЕНИЕ СОВЕТА', { exact: true })).toHaveCount(0);
   await page.getByLabel('Кому ответить').selectOption({ label: 'Alex' });
-  await page.getByLabel('Ваш комментарий').fill('Можем ли мы сократить пробный период?');
+  await page.getByLabel('Ваш комментарий').fill('Можем ли мы сократить **пробный период** до $n=5$ дней?');
+  await expect(page.locator('.math-preview .katex')).toBeVisible();
+  await expect(page.locator('.math-preview strong')).toHaveText('пробный период');
   await page.getByRole('button', { name: 'Отправить комментарий' }).click();
   await expect(feed.getByText('Кому: Alex', { exact: true })).toBeAttached();
   await expect(feed.getByText(/Отвечая на ваш комментарий/)).toHaveCount(1);
+  await expect(feed.locator('[data-stance="neutral"]').last().getByText('Независимая оценка')).toBeVisible();
+  await expect(feed.locator('[data-stance="neutral"]').last().locator('.katex')).toBeVisible();
+  await expect(feed.locator('[data-stance="neutral"]').last().locator('.rich-text strong')).toHaveText('пробный период');
   await page.getByRole('button', { name: 'Начать голосование' }).click();
   await dialog(page).getByRole('button', { name: 'Подтвердить голосование' }).click();
   await expect(page.getByText('РЕШЕНИЕ СОВЕТА', { exact: true })).toBeVisible();
@@ -99,7 +117,7 @@ test('requires explicit confirmation for edited, unbalanced delegations', async 
   await dialog(page).getByRole('button', { name: 'Подтвердить состав с перекосом' }).click();
   await expect(page.getByRole('button', { name: 'Начать голосование' })).toBeVisible();
   await page.locator('summary').filter({ hasText: 'Состав совета' }).click();
-  await expect(page.getByText('Руководитель пилота', { exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Делегаты совета' }).getByText('Руководитель пилота', { exact: true })).toBeVisible();
 });
 
 test('SSE resumes after the last saved event', async ({ page, baseURL, request }) => {

@@ -7,6 +7,7 @@ import type { Attachment, Brief, Model, Run } from '../lib/contracts';
 import { ModelSelect, RunView, StageTrack, modelKey, modelName, stageName, stanceName } from './council-ui';
 import type { Consent, DelegateEdit } from './council-ui';
 import { ProviderSettings } from './provider-settings';
+import { MathPreview, MathText } from './math-text';
 
 type Session = { id: string; title: string; updatedAt: string };
 type Detail = { id: string; title: string; runs: Run[]; attachments: Attachment[] };
@@ -235,7 +236,7 @@ export default function Home() {
       preview = <div className="consent-preview">
         <p><strong>Модель арбитра:</strong> {modelName(run.settings.arbiter)}</p>
         {assignments && <ul>{run.personas.map((persona) => <li key={persona.id}>{persona.name}, {edits?.[persona.id]?.role ?? persona.role}: {modelName(assignments[persona.id])}{edits?.[persona.id] && <p>{stanceName[edits[persona.id].stance]}: {edits[persona.id].position}</p>}</li>)}</ul>}
-        {brief && <details className="fold"><summary>Бриф к отправке</summary><div className="round-body"><p className="prose">{brief.question}</p>{brief.urgent && <p>Срочный вопрос</p>}{(Object.keys(briefLabels) as (keyof typeof briefLabels)[]).map((key) => brief[key].length > 0 && <div key={key}><h3>{briefLabels[key]}</h3><ul>{brief[key].map((item, index) => <li key={index}>{item}</li>)}</ul></div>)}</div></details>}
+        {brief && <details className="fold"><summary>Бриф к отправке</summary><div className="round-body"><p className="prose"><MathText text={brief.question} /></p>{brief.urgent && <p>Срочный вопрос</p>}{(Object.keys(briefLabels) as (keyof typeof briefLabels)[]).map((key) => brief[key].length > 0 && <div key={key}><h3>{briefLabels[key]}</h3><ul>{brief[key].map((item, index) => <li key={index}><MathText text={item} /></li>)}</ul></div>)}</div></details>}
         {consent.action === 'start-council' && (run.materials.length > 0 ? <MaterialPreview materials={run.materials} /> : <p className="hint">Материалы не выбраны.</p>)}
       </div>;
     } else if (typeof consent.data?.answers === 'string' && consent.data.answers) {
@@ -343,7 +344,8 @@ export default function Home() {
           </section>
           <form className="composer" onSubmit={start}>
             <div className="composer-label"><label htmlFor="question"><span className="field-index" aria-hidden="true">01</span> Вопрос для совета</label><ArrowDownRight size={17} aria-hidden="true" /></div>
-            <textarea id="question" ref={questionInput} rows={4} maxLength={8000} value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="Что вы хотите решить? Опишите ситуацию и варианты, если они уже есть." />
+             <textarea id="question" ref={questionInput} rows={4} maxLength={8000} value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="Что вы хотите решить? Опишите ситуацию и варианты, если они уже есть." />
+             <MathPreview text={question} hint />
             {materialError && <p className="composer-warning" role="status">{materialError}</p>}
             <div className="composer-actions">
               <button type="button" className="button ghost attach-button" disabled={busy} onClick={() => fileInput.current?.click()}><Paperclip size={17} /> Добавить материал</button>

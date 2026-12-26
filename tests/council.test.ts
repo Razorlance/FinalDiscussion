@@ -151,6 +151,105 @@ if (process.argv[2] === '--resume-ballot-fixture') {
     assert.equal(fetch.mock.callCount(), 0);
   });
 
+  test('delegates sharing a model make separate contributions and votes from their own perspective', async (t) => {
+    useDatabase(t, { OPENAI_API_KEY: openaiKey });
+    const mathQuestion = `${question} Use $x^2$ and $$y = x^2 + 1$$.`;
+    const personas = ([
+      { id: 'a1', name: 'Alex', role: 'Operations lead', stance: 'support', position: 'Start a small trial.' },
+      { id: 'a2', name: 'Blair', role: 'Risk reviewer', stance: 'challenge', position: 'Check constraints first.' },
+      { id: 'a3', name: 'Casey', role: 'Evaluator', stance: 'neutral', position: 'Compare evidence for both options.' },
+    ] as const).map(item => ({ ...item, model: openai })) satisfies Run['personas'];
+    const opinions = personas.map(({ name, id }) => ({ author: name, text: `opinion from ${id}` }));
+    const { id } = seed({
+      stage: 'opinion', version: 2, count: 3, personas, clarificationUsed: true, question: mathQuestion,
+      brief: { question: mathQuestion, goals: [], options: [], pros: [], cons: [], concerns: [], facts: [], gaps: [], questions: [], urgent: false },
+      candidates: [{ id: 'a', title: 'Trial', description: 'Run a small trial.' },
+        { id: 'b', title: 'Review', description: 'Review constraints first.' },
+        { id: 'c', title: 'Defer', description: 'Wait for a scheduled review.' }],
+    });
+    commitStage(id, {}, [{ author: 'Blair', text: 'Old opinion', stage: 'opinion', version: 1 }]);
+    const requests: { stage: string; id: string }[] = [];
+    let failedDebateRequest: string | undefined;
+    const fetchMock: typeof fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body));
+      const input = JSON.parse(body.messages[1].content);
+      const system: string = body.messages[0].content;
+      const persona = personas.find(item => item.id === input.persona.id);
+      assert.ok(persona);
+      assert.deepEqual(input.persona, persona);
+      assert.equal(body.model, openai.model);
+      assert.match(system, /exactly one council delegate/);
+      assert.match(system, /job role, stated position and stance/);
+      assert.match(system, /use LaTeX with \$\.\.\.\$ inline and \$\$\.\.\.\$\$ for display; preserve the user's formulas/);
+      assert.equal(input.question, mathQuestion);
+      const stage = input.candidates ? 'ballot' : input.comment ? 'reply' : input.opinions ? 'debate' : 'opinion';
+      requests.push({ stage, id: persona.id });
+      if (stage === 'opinion') {
+        assert.equal(input.previousStatements, undefined);
+        assert.equal(input.opinions, undefined);
+        assert.equal(input.opposingOpinions, undefined);
+        assert.equal(input.discussion, undefined);
+        assert.equal(input.debate, undefined);
+        assert.equal(input.conversation, undefined);
+      } else {
+        assert.deepEqual(input.opinions, opinions);
+        assert.deepEqual(input.previousStatements.map((item: { text: string }) => item.text),
+          (stage === 'debate' ? ['opinion'] : stage === 'ballot' && persona.id === 'a1' ? ['opinion', 'debate', 'reply'] : ['opinion', 'debate'])
+            .map(previous => `${previous} from ${persona.id}`));
+      }
+      if (stage === 'debate') {
+        assert.deepEqual(input.opposingOpinions, persona.stance === 'support' ? [opinions[1]]
+          : persona.stance === 'challenge' ? [opinions[0]] : opinions.slice(0, 2));
+        assert.equal(input.debate, undefined);
+        assert.match(system, /strongest material objection/);
+        assert.match(system, /Name the delegate and their specific objection, steelman it, then rebut it directly/);
+        assert.match(system, /concrete condition or piece of evidence that would change your recommendation/);
+        assert.match(system, /Do not manufacture disagreement/);
+        if (persona.id === 'a3') {
+          if (!failedDebateRequest) {
+            failedDebateRequest = String(init?.body);
+            return new Response(null, { status: 401 });
+          }
+          assert.equal(String(init?.body), failedDebateRequest, 'retry must reuse the saved debate input');
+        }
+      }
+      if (stage === 'ballot') {
+        assert.deepEqual(Object.keys(input).sort(), [
+          'brief', 'candidates', 'conversation', 'debate', 'materials', 'opinions', 'persona',
+          'previousStatements', 'question', 'round', 'unresolved', 'version',
+        ]);
+        assert.deepEqual(input.candidates.map(({ id }: { id: string }) => id), input.round === 1 ? ['a', 'b', 'c'] : ['a', 'b']);
+        assert.doesNotMatch(body.messages[1].content, /Independent vote from/);
+        assert.match(system, /reason grounded in evidence, trade-offs, and the user’s goals/);
+        assert.match(system, /not on popularity, apparent consensus, or inferred peer ballots or vote counts/);
+        assert.match(system, /stance does not bind your vote/);
+      }
+      const response = stage === 'ballot'
+        ? { choice: persona.id === 'a3' ? null : input.round === 1 && persona.id === 'a1' ? 'a' : 'b',
+          reason: `Independent vote from ${persona.id}` }
+        : { text: `${stage} from ${persona.id}`, questions: [] };
+      return Response.json({ choices: [{ message: { content: JSON.stringify(response) } }] });
+    };
+    t.mock.method(globalThis, 'fetch', fetchMock);
+    await step(id, 'debate');
+    const paused = await step(id, 'paused');
+    assert.equal(paused.resumeStage, 'debate');
+    assert.deepEqual(paused.messages.filter(({ stage }) => stage === 'debate').map(({ author }) => author).sort(), ['Alex', 'Blair']);
+    updateRun(id, { stage: 'debate', error: null, resumeStage: null });
+    await step(id, 'discussion');
+    commitStage(id, { stage: 'reply' }, [{ author: 'user', text: 'What about the cost?', stage: 'discussion', version: 2, recipientId: 'a1' }]);
+    const discussion = await step(id, 'discussion');
+    assert.deepEqual(discussion.messages.filter(msg => msg.stage === 'reply').map(msg => msg.author), ['Alex']);
+    updateRun(id, { stage: 'ballot' });
+    const result = await step(id, 'summary');
+    const callers = (stage: string) => requests.filter(request => request.stage === stage).map(request => request.id).sort();
+    assert.deepEqual(callers('opinion'), ['a1', 'a2', 'a3']);
+    assert.deepEqual(callers('debate'), ['a1', 'a2', 'a3', 'a3']);
+    assert.deepEqual(callers('ballot'), ['a1', 'a1', 'a2', 'a2', 'a3', 'a3']);
+    assert.deepEqual(result.rounds.map(round => round.votes.map(({ choice }) => choice)), [['a', 'b', null], ['b', 'b', null]]);
+    assert.equal(result.result?.winnerId, 'b');
+  });
+
   test('mixed-provider ballot remains hidden on failure and resumes saved votes in a fresh process', async (t) => {
     useDatabase(t, { OPENAI_API_KEY: openaiKey, ANTHROPIC_API_KEY: anthropicKey });
     const mock = requestLog(true);

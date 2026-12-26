@@ -277,6 +277,34 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--lime); }
 .chat-typing { display: flex; align-items: center; gap: 8px; }
 .chat-typing svg { flex: none; }
 .chat-composer { display: grid; gap: 10px; padding-top: 12px; border-top: 1px solid var(--line); }
+.math-block { display: block; max-width: 100%; overflow-x: auto; padding: 2px 0; }
+.math-block .katex-display { margin: .5em 0; }
+.math-invalid { white-space: pre-wrap; color: var(--danger); }
+.math-hint { margin: 0; }
+.composer > .math-hint, .composer > .math-preview { margin: 0 15px 10px; }
+.math-preview { min-width: 0; border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
+.math-preview summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+.math-preview .prose { margin-top: 8px; }
+.rich-text { min-width: 0; overflow-wrap: anywhere; }
+.rich-text > :first-child { margin-top: 0; }
+.rich-text > :last-child { margin-bottom: 0; }
+.chat-bubble > .rich-text, .math-preview > .rich-text { margin-block: 8px; }
+.rich-text :is(h1, h2, h3, h4, h5, h6) { font-size: 1.05em; margin-block: .8em .35em; }
+.rich-text a { color: var(--lime); text-decoration: underline; }
+.rich-text blockquote { margin-inline: 0; padding-inline-start: 12px; border-inline-start: 2px solid var(--line); }
+.rich-text :is(pre, .rich-table, .katex-display) { max-width: 100%; overflow-x: auto; }
+.rich-text :is(pre, :not(pre) > code) { background: var(--deep); border: 1px solid var(--line); border-radius: 5px; }
+.rich-text pre { padding: 10px; overflow-wrap: normal; }
+.rich-text :not(pre) > code { padding: 1px 4px; }
+.rich-text table { border-collapse: collapse; }
+.rich-text :is(th, td) { border: 1px solid var(--line); padding: 5px 9px; }
+.chat-bubble[data-stance='support'] { --stance-ink: #d3e9a7; }
+.chat-bubble[data-stance='challenge'] { --stance-ink: #ffc39e; }
+.chat-bubble[data-stance='neutral'] { --stance-ink: #b3d5e6; }
+.journal .chat-bubble[data-stance] { border-inline-start: 3px solid var(--stance-ink); }
+.message-meta .stance-badge { color: var(--stance-ink); font-weight: 600; border: 1px solid currentColor; border-radius: 999px; padding: 2px 7px; }
+.speaker-position { display: grid; gap: 3px; margin: 6px 0 10px; font-size: 12px; color: var(--muted); }
+.speaker-position strong { color: var(--stance-ink); }
 .editable-roster .roster-list > li { grid-template-columns: 33px minmax(0, 1fr); align-items: start; }
 .delegate-fields { grid-column: 2; display: grid; gap: 10px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .delegate-fields .field { grid-column: auto; }

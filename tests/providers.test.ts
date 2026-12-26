@@ -21,24 +21,43 @@ test('settings hide keys, register models and support OpenRouter without forward
   }));
 
   assert.equal((await post({ action: 'reset', provider: 'openrouter' }, 'https://remote.invalid')).status, 403);
-  const saved = await post({ action: 'save', provider: 'openrouter', key: 'local-test-key', models: ['anthropic/claude-sonnet-4.6'] });
+  const model = { provider: 'openrouter', model: 'openai/gpt-4.1-mini' } as const;
+  const file = join(dir, 'providers.json');
+  const initial = 'anthropic/claude-sonnet-4.6';
+  const checked: string[] = [];
+  globalThis.fetch = async (url, options) => {
+    assert.equal(url, 'https://openrouter.ai/api/v1/chat/completions');
+    const bearer = new Headers(options?.headers).get('Authorization');
+    const body = String(options?.body);
+    const payload = JSON.parse(body);
+    assert.ok(!body.includes('test-key'));
+    if (payload.messages[0].content.includes('API connection test')) {
+      assert.equal(payload.messages[1].content, '{}');
+      checked.push(payload.model);
+      if (payload.model === 'bad/model') return new Response('replacement-test-key', { status: 401 });
+      assert.equal(bearer, payload.model === 'good/candidate' ? 'Bearer replacement-test-key' : 'Bearer local-test-key');
+      return Response.json({ choices: [{ message: { content: '{"text":"ok"}' } }] });
+    }
+    assert.equal(bearer, 'Bearer local-test-key');
+    assert.equal(payload.model, model.model);
+    return Response.json({ choices: [{ message: { content: '{"text":"Mock result"}' } }] });
+  };
+  const saved = await post({ action: 'save', provider: 'openrouter', key: 'local-test-key', models: [initial] });
   assert.equal(saved.status, 200);
   assert.ok(!(await saved.text()).includes('local-test-key'));
-  assert.equal(statSync(join(dir, 'providers.json')).mode & 0o777, 0o600);
-  const model = { provider: 'openrouter', model: 'openai/gpt-4.1-mini' } as const;
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  const rejected = await post({ action: 'save', provider: 'openrouter', key: 'replacement-test-key', models: ['good/candidate', 'bad/model'] });
+  assert.equal(rejected.status, 422);
+  const failure = await rejected.text();
+  assert.match(failure, /bad\/model/);
+  assert.ok(!failure.includes('replacement-test-key'));
+  assert.deepEqual(availableModels().filter(item => item.provider === 'openrouter'), [{ provider: 'openrouter', model: initial }]);
   assert.equal((await post({ action: 'save', provider: 'openrouter', models: [model.model] })).status, 200);
   const read = GET(new Request(url, { headers: { host } }));
   assert.ok(!(await read.text()).includes('local-test-key'));
   assert.ok(availableModels().some(item => item.provider === model.provider && item.model === model.model));
 
-  globalThis.fetch = async (url, options) => {
-    assert.equal(url, 'https://openrouter.ai/api/v1/chat/completions');
-    assert.equal(new Headers(options?.headers).get('Authorization'), 'Bearer local-test-key');
-    const body = String(options?.body);
-    assert.ok(!body.includes('local-test-key'));
-    assert.equal(JSON.parse(body).model, model.model);
-    return Response.json({ choices: [{ message: { content: '{"text":"Mock result"}' } }] });
-  };
+  assert.deepEqual(checked, [initial, 'good/candidate', 'bad/model', model.model]);
   assert.deepEqual(await callModel(model, 'summary', 'Summarize', {}), { text: 'Mock result' });
   await post({ action: 'reset', provider: 'openrouter' });
   assert.deepEqual(availableModels().filter(item => item.provider === 'openrouter'), [{ provider: 'openrouter', model: 'openai/fallback' }]);
